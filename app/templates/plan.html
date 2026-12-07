@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Production plan{% endblock %}
+{% block content %}
+{% if not plan %}<h1>Production plan</h1><p class="sub">No plan yet. Run the nightly job from the Today screen.</p>{% else %}
+<div class="spread">
+  <div>
+    <h1>Production plan, {{ plan.target_date | dmy }}</h1>
+    <p class="sub">Forecast + {{ plan.buffer_pct|round|int }}% buffer, rounded up to 5 portions. Change any number, then approve.
+      <span class="pill {{ 'ok' if plan.status == 'approved' else 'warn' }}">{{ plan.status }}{% if plan.approved_by %} by {{ plan.approved_by }}{% endif %}</span></p>
+  </div>
+  <div class="row">
+    <select onchange="location='/plan?d='+this.value">{% for p in plans %}<option value="{{ p.target_date }}" {{ 'selected' if p.id == plan.id }}>{{ p.target_date | dmy }}</option>{% endfor %}</select>
+    <form method="post" action="/plan/{{ plan.id }}/reset"><button class="btn ghost">Clear edits</button></form>
+    <form method="post" action="/plan/{{ plan.id }}/approve" class="row"><input name="who" placeholder="{{ approver }}" style="width:150px"><button class="btn">Approve plan</button></form>
+  </div>
+</div>
+
+{% for slot, lines in by_slot.items() if lines %}
+<div class="card tight" style="margin-bottom:14px">
+  <h2>{{ slot | title }}</h2>
+  <table>
+    <tr><th>Dish</th><th class="n">Forecast</th><th class="n">Range</th><th class="n">Suggested</th><th class="n">To cook</th><th class="n">Cooked kg</th><th class="n">Batches</th><th>Why</th></tr>
+    {% for l in lines %}
+    <tr class="{{ 'edited' if l.edited }}">
+      <td><b>{{ l.dish.name }}</b>{% if l.dish.min_portions %}<div class="range">min {{ l.dish.min_portions }}</div>{% endif %}</td>
+      <td class="n">{{ l.forecast|num }}</td>
+      <td class="n range">{{ l.low|num }}–{{ l.high|num }}</td>
+      <td class="n">{{ l.suggested }}</td>
+      <td class="n"><form method="post" action="/plan/{{ plan.id }}/line/{{ l.id }}" class="row" style="justify-content:flex-end">
+        <input class="num" type="number" name="final" value="{{ l.final }}" min="0" onchange="this.form.submit()"></form></td>
+      <td class="n">{{ l.cooked_kg }}</td>
+      <td class="n">{{ l.batches if l.batches is not none else '–' }}</td>
+      <td><ul class="reasons">{% for r in l.reasons %}<li>{{ r }}</li>{% endfor %}</ul></td>
+    </tr>{% endfor %}
+  </table>
+</div>
+{% endfor %}
+
+<div class="card">
+  <h2>Next 7 days, total portions forecast</h2>
+  <table><tr>{% for w in week %}<th class="n">{{ w.d | dmy }}</th>{% endfor %}</tr>
+    <tr>{% for w in week %}<td class="n">{{ w.total | num }}</td>{% endfor %}</tr></table>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Data inbox{% endblock %}
+{% block content %}
+<h1>Data inbox</h1>
+<p class="sub">Upload kitchen data, confirm bills, and review smart-bin labels. Nothing from a bill reaches the ledger until it is confirmed.</p>
+<div class="grid g2">
+  <div class="card">
+    <h2>Upload CSV or Excel</h2>
+    <form method="post" action="/inbox/upload" enctype="multipart/form-data" class="row">
+      <select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ k | title }}</option>{% endfor %}</select>
+      <input type="file" name="file" accept=".csv,.xlsx,.xls" required>
+      <button class="btn">Upload</button>
+    </form>
+    <table style="margin-top:10px">{% for k, spec in kinds.items() %}
+      <tr><td><b>{{ k | title }}</b></td><td class="muted">{{ spec.help }}<br><code>{{ spec.required | join(', ') }}</code>{% if spec.optional %} <span class="range">+ {{ spec.optional | join(', ') }}</span>{% endif %}</td>
+        <td class="n"><a href="/inbox/template/{{ k }}.csv">template</a></td></tr>{% endfor %}</table>
+  </div>
+  <div class="card">
+    <h2>Bill photo or PDF</h2>
+    <p class="muted">{% if llm %}Claude reads the bill into lines for you to confirm. Needs Anthropic credentials (<code>ant auth login</code> or <code>ANTHROPIC_API_KEY</code>).{% else %}LLM reading is off; add the lines by hand after uploading.{% endif %}</p>
+    <form method="post" action="/inbox/bill" enctype="multipart/form-data" class="row">
+      <input type="file" name="file" accept="image/*,.pdf" required><button class="btn">Upload bill</button></form>
+    <table style="margin-top:10px">{% for b in bills %}<tr><td>#{{ b.id }} {{ b.received_at.strftime('%d %b %H:%M') }}</td><td>{{ b.supplier }}</td>
+      <td><span class="pill {{ 'ok' if b.status in ('parsed','confirmed') else 'warn' if b.status == 'pending' else 'bad' }}">{{ b.status }}</span></td><td class="muted">{{ b.message }}</td></tr>
+      {% if b.status in ('pending', 'failed') %}<tr><td colspan="4"><form method="post" action="/inbox/bill/{{ b.id }}/line" class="row">
+        <select name="ingredient_id">{% for i in ingredients %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select>
+        <input class="num" name="qty" type="number" step="0.01" placeholder="qty" required><input class="num" name="unit_price" type="number" step="0.01" placeholder="₹/unit" required>
+        <input type="date" name="d" value="{{ today }}"><button class="btn small">Add line</button></form></td></tr>{% endif %}
+    {% endfor %}</table>
+  </div>
+</div>
+
+<div class="card tight" style="margin-top:14px"><h2>Purchases waiting for confirmation</h2>
+  <table><tr><th>Date</th><th>As written</th><th>Ingredient</th><th class="n">Qty</th><th class="n">₹ / unit</th><th></th></tr>
+  {% for p in pending %}<tr><form method="post" action="/inbox/purchase/{{ p.id }}/confirm">
+    <td>{{ p.date | dmy }}</td><td>{{ p.raw_name }} <span class="range">{{ p.supplier }}</span></td>
+    <td><select name="ingredient_id"><option value="">pick…</option>{% for i in ingredients %}<option value="{{ i.id }}" {{ 'selected' if i.id == p.ingredient_id }}>{{ i.name }} ({{ i.unit }})</option>{% endfor %}</select></td>
+    <td class="n"><input class="num" name="qty" type="number" step="0.01" value="{{ p.qty }}"></td>
+    <td class="n"><input class="num" name="unit_price" type="number" step="0.01" value="{{ p.unit_price }}"></td>
+    <td class="n"><button class="btn small">Confirm</button></form>
+      <form method="post" action="/inbox/purchase/{{ p.id }}/reject" style="display:inline"><button class="btn small ghost">Remove</button></form></td></tr>
+  {% else %}<tr><td class="muted" colspan="6">Nothing waiting.</td></tr>{% endfor %}</table></div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card tight"><h2>Bin labels to review (lowest confidence first)</h2>
+    <table><tr><th>Time</th><th>Bin guess</th><th class="n">Conf.</th><th class="n">g</th><th>Correct dish</th></tr>
+    {% for e in to_review %}<tr><td>{{ e.ts.strftime('%d %b %H:%M') }}</td><td>{{ e.dish_guess }}</td><td class="n">{{ e.confidence|pct }}</td><td class="n">{{ e.grams|num }}</td>
+      <td><form method="post" action="/inbox/bin/{{ e.id }}/review" class="row"><select name="dish_id"><option value="">unknown or mixed</option>
+        {% for d in dishes %}<option value="{{ d.id }}" {{ 'selected' if d.name == e.dish_guess }}>{{ d.name }}</option>{% endfor %}</select><button class="btn small">Save</button></form></td></tr>
+    {% else %}<tr><td class="muted" colspan="5">No labels to review.</td></tr>{% endfor %}</table></div>
+  <div class="card tight"><h2>Recent uploads</h2>
+    <table><tr><th>File</th><th>Type</th><th>Status</th><th class="n">Rows</th></tr>
+    {% for u in uploads %}<tr><td>{{ u.filename }}<div class="range">{{ u.created_at.strftime('%d %b %H:%M') }}</div></td><td>{{ u.kind }}</td>
+      <td><span class="pill {{ 'ok' if u.status == 'ok' else 'warn' if u.status == 'partial' else 'bad' }}">{{ u.status }}</span></td>
+      <td class="n">{{ u.rows_ok }} ok, {{ u.rows_failed }} failed{% if u.errors %}<details><summary>errors</summary><div class="range" style="text-align:left">{{ u.errors | join('<br>') | safe }}</div></details>{% endif %}</td></tr>
+    {% else %}<tr><td class="muted" colspan="4">No uploads yet.</td></tr>{% endfor %}</table>
+    <h2 style="margin-top:12px">WhatsApp replies</h2>
+    <table>{% for m in inbound %}<tr><td>{{ m.created_at.strftime('%d %b %H:%M') }}</td><td>{{ m.to }}</td><td>{{ m.body }}</td></tr>
+    {% else %}<tr><td class="muted">No replies yet.</td></tr>{% endfor %}</table></div>
+</div>
+{% endblock %}

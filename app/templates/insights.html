@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Insights{% endblock %}
+{% block content %}
+<h1>Insights</h1>
+<p class="sub">Recommendations with their evidence, forecast accuracy by dish, dish trends and mandi price movements.</p>
+<div class="card tight">
+  <h2>Recommendations</h2>
+  <table><tr><th>Type</th><th>What to do</th><th>Evidence</th><th>Impact</th></tr>
+  {% for r in recs %}<tr><td><span class="pill {{ 'warn' if r.kind in ('Cheaper swap','Over-cooking','Reprice') else 'ok' if r.kind == 'Hero product' else '' }}">{{ r.kind }}</span></td>
+    <td><b>{{ r.action }}</b></td><td class="muted">{{ r.evidence }}</td><td>{{ r.impact }}</td></tr>
+  {% else %}<tr><td class="muted">Not enough data yet.</td></tr>{% endfor %}</table>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card tight"><h2>Forecast error by dish, last 28 days</h2>
+    <p class="muted" style="padding:0 16px">Share of portions mis-planned. Backtest {{ bt.get('from','') }} to {{ bt.get('to','') }}: model {{ bt.wape_model | pct }}, same-weekday average {{ bt.wape_baseline | pct }}, kitchen {{ bt.wape_cafe | pct }}. Using: <b>{{ bt.chosen }}</b>.</p>
+    <table><tr><th>Dish</th><th class="n">Sold</th><th class="n">AnnaLedger</th><th class="n">Kitchen plan</th><th class="n">Bias</th></tr>
+    {% for r in per %}<tr><td>{{ r.dish }}</td><td class="n">{{ r.actual|num }}</td>
+      <td class="n"><span class="pill {{ 'ok' if r.wape <= 0.1 else 'warn' if r.wape <= 0.2 else 'bad' }}">{{ r.wape|pct }}</span></td>
+      <td class="n">{{ r.wape_cafe|pct }}</td><td class="n">{{ '%+.0f' % (r.bias*100) }}%</td></tr>{% endfor %}</table></div>
+  <div class="card tight"><h2>Dish trends, weekly portions</h2>
+    <table><tr><th>Dish</th><th>Last 8 weeks</th><th class="n">Change, 4 weeks</th></tr>
+    {% for t in trend %}{% set mx = t.vals|max %}<tr><td>{{ t.dish }}</td>
+      <td><svg width="120" height="22" role="img" aria-label="weekly sales">{% for v in t.vals %}<rect x="{{ loop.index0 * 14 }}" y="{{ 22 - (v / mx * 20 if mx else 0) }}" width="10" height="{{ v / mx * 20 if mx else 0 }}" rx="2" fill="#257de0"><title>{{ v|num }}</title></rect>{% endfor %}</svg></td>
+      <td class="n">{{ ('%+.0f%%' % (t.change*100)) if t.change is not none else '–' }}</td></tr>{% endfor %}</table>
+    <p class="muted" style="padding:0 16px 12px">The last bar is the current, partial week.</p></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card tight"><h2>Mandi prices</h2>
+    <table><tr><th>Ingredient</th><th class="n">Modal ₹/kg</th><th>As of</th><th class="n">vs 4 weeks</th></tr>
+    {% for m in mandi %}<tr><td>{{ m.name }}</td><td class="n">{{ m.price|num(1) if m.price else '–' }}</td><td>{{ m.date | dmy if m.date else '–' }}</td>
+      <td class="n">{% if m.change is not none %}<span class="pill {{ 'bad' if m.change >= 0.25 else 'warn' if m.change >= 0.1 else 'ok' if m.change <= -0.1 else '' }}">{{ '%+.0f' % (m.change*100) }}%</span>{% else %}–{% endif %}</td></tr>{% endfor %}</table></div>
+  <div class="card stat"><div class="label">Bin dish recognition</div>
+    <div class="value">{{ bin_acc.share | pct if bin_acc.share is not none else '–' }}</div>
+    <div class="note">{{ bin_acc.correct }} of {{ bin_acc.reviewed }} reviewed labels correct (pilot target: 9 in 10). Review labels in the <a href="/inbox">Data inbox</a>.</div></div>
+</div>
+{% endblock %}

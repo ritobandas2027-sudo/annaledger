@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Waste{% endblock %}
+{% block content %}
+<h1>Waste</h1>
+<p class="sub">Unsold food (cooked − sold) and inventory waste in rupees of ingredients; smart-bin waste in kg when a bin is connected.</p>
+<div class="grid g4">
+  <div class="card stat"><div class="label">{{ day | dmy }}</div><div class="value">{{ (rep.total_value if rep else 0) | inr }}</div><div class="note">unsold food + inventory</div></div>
+  <div class="card stat"><div class="label">Unsold food, 28 days</div><div class="value">{{ month.unsold | inr }}</div><div class="note">ingredient cost of portions not sold</div></div>
+  <div class="card stat"><div class="label">Inventory waste, 28 days</div><div class="value">{{ month.inventory | inr }}</div><div class="note">spoilage, over-use, loss</div></div>
+  <div class="card stat"><div class="label">Binned, 28 days</div><div class="value">{{ month.bin_kg | num }} kg</div><div class="note">plate, kitchen and washing</div></div>
+</div>
+<div class="grid g2" style="margin-top:14px">
+  <div class="card"><h2>Waste per day (₹)</h2><div style="height:240px"><canvas id="w"></canvas></div></div>
+  <div class="card"><h2>Smart bin per day (kg)</h2><div style="height:240px"><canvas id="b"></canvas></div></div>
+</div>
+{% if rep %}
+<div class="grid g2" style="margin-top:14px">
+  <div class="card tight"><h2>Top dishes, {{ day | dmy }}</h2>
+    <table><tr><th>Dish</th><th class="n">Unsold portions</th><th class="n">Unsold kg</th><th class="n">Plate waste kg</th><th class="n">₹</th></tr>
+      {% for r in rep.top_dishes %}<tr><td>{{ r.dish }}</td><td class="n">{{ r.unsold_portions|num }}</td><td class="n">{{ r.unsold_kg|num(1) }}</td><td class="n">{{ r.plate_kg|num(1) }}</td><td class="n">{{ r.value|inr }}</td></tr>
+      {% else %}<tr><td class="muted" colspan="5">Nothing recorded.</td></tr>{% endfor %}</table></div>
+  <div class="card tight"><h2>Top ingredients lost from stock, {{ day | dmy }}</h2>
+    <table><tr><th>Ingredient</th><th class="n">Qty</th><th class="n">₹</th></tr>
+      {% for r in rep.top_ingredients %}<tr><td>{{ r.ingredient }}</td><td class="n">{{ r.qty|num(1) }} {{ r.unit }}</td><td class="n">{{ r.value|inr }}</td></tr>
+      {% else %}<tr><td class="muted" colspan="3">No stock count that day.</td></tr>{% endfor %}</table></div>
+</div>
+{% endif %}
+<div class="card tight" style="margin-top:14px"><h2>Latest bin events</h2>
+  <table><tr><th>Time</th><th>Bin</th><th>Source</th><th>Dish (recognised)</th><th class="n">Confidence</th><th class="n">Grams</th><th>Clip</th></tr>
+  {% for e in clips %}<tr><td>{{ e.ts.strftime('%d %b %H:%M') }}</td><td>{{ e.bin_id }}</td><td>{{ e.source }}</td><td>{{ e.dish_guess or '–' }}</td>
+    <td class="n">{{ e.confidence | pct if e.confidence is not none else '–' }}</td><td class="n">{{ e.grams|num }}</td>
+    <td>{% for m in e.media %}<a href="{{ m }}" target="_blank">clip</a> {% else %}<span class="muted">–</span>{% endfor %}</td></tr>
+  {% else %}<tr><td class="muted" colspan="7">No bin connected yet. The bin posts events to <code>/api/bin/events</code>.</td></tr>{% endfor %}</table></div>
+<script>
+  const c = {{ chart | safe }};
+  barChart(document.getElementById("w"), c.labels, [{label: "Unsold food", data: c.unsold}, {label: "Inventory waste", data: c.inventory}], "₹", true);
+  barChart(document.getElementById("b"), c.labels, [{label: "Plate", data: c.plate}, {label: "Kitchen", data: c.kitchen}, {label: "Washing", data: c.washing}], "kg", true);
+</script>
+{% endblock %}

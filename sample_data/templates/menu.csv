@@ -1,0 +1,3 @@
+dish,category,slots,price,portion_g,batch_kg,min_portions,active
+Dal makhani,main,lunch,110,200,15,0,yes
+Masala chai,beverage,"breakfast,snacks",20,150,15,0,yes

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Today{% endblock %}
+{% block content %}
+<div class="spread">
+  <div>
+    <h1>Today, {{ today | dmy }}</h1>
+    <p class="sub">{% if plan %}Plan for <b>{{ plan.target_date | dmy }}</b>
+      {% if cal %}· {{ 'Office open, ' ~ (cal.headcount_pct|int) ~ '% headcount' if cal.office_open else 'Cafe closed' }}{% if cal.holiday_name %} · {{ cal.holiday_name }}{% endif %}{% if cal.fasting_name %} · {{ cal.fasting_name }}{% endif %}{% endif %}
+      {% if wx %}· {{ wx.tmax|round|int }}°C{% if wx.rain_mm >= 1 %}, rain {{ wx.rain_mm|round|int }} mm{% endif %}{% endif %} · {{ season }}{% else %}No plan yet{% endif %}</p>
+  </div>
+  <div class="row">
+    <form method="post" action="/run"><input type="hidden" name="refresh" value="1"><button class="btn ghost">Refresh data and rebuild plan</button></form>
+    <form method="post" action="/send"><button class="btn">Send plan on WhatsApp</button></form>
+  </div>
+</div>
+
+<div class="grid g4">
+  <div class="card stat"><div class="label">Tomorrow's plan</div>
+    <div class="value">{{ portions | num }}</div>
+    <div class="note">portions · {% if plan %}<span class="pill {{ 'ok' if plan.status == 'approved' else 'warn' }}">{{ plan.status }}</span>{% endif %}</div></div>
+  <div class="card stat"><div class="label">Buy list</div>
+    <div class="value">{{ buy_total | inr }}</div>
+    <div class="note">{{ plan.buy_lines | selectattr('to_buy', 'gt', 0) | list | length if plan else 0 }} items at today's prices</div></div>
+  <div class="card stat"><div class="label">Waste, {{ yday | dmy }}</div>
+    <div class="value">{{ (waste.total_value if waste else 0) | inr }}</div>
+    <div class="note">{% if waste and waste.top_name %}{{ waste.top_share | pct }} from {{ waste.top_name }}{% else %}unsold food and inventory{% endif %}</div></div>
+  <div class="card stat"><div class="label">Forecast accuracy, {{ yday | dmy }}</div>
+    <div class="value">{% if acc and acc.dishes %}{{ acc.within10 }} of {{ acc.dishes }}{% else %}–{% endif %}</div>
+    <div class="note">dishes within 10% · error {{ acc.wape | pct if acc else '–' }} vs kitchen plan {{ acc.wape_cafe | pct if acc else '–' }}</div></div>
+</div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card">
+    <h2>Forecast error vs the kitchen's own plan, last 4 weeks</h2>
+    <p class="muted" style="margin-top:-6px">Share of portions mis-planned each day (lower is better). Backtest: AnnaLedger {{ bt.wape_model | pct }}, same-weekday average {{ bt.wape_baseline | pct }}, kitchen {{ bt.wape_cafe | pct }}.</p>
+    <div style="height:240px"><canvas id="acc"></canvas></div>
+  </div>
+  <div class="card">
+    <div class="spread"><h2>Tonight's WhatsApp message</h2>
+      <span class="muted">{% if last_msg %}last {{ last_msg.status }} {{ last_msg.created_at.strftime('%d %b %H:%M') }} UTC{% endif %}</span></div>
+    <pre class="msg">{{ preview }}</pre>
+  </div>
+</div>
+
+<div class="grid g2" style="margin-top:14px">
+  <div class="card tight">
+    <h2>Alerts</h2>
+    <table>
+      {% for a in alerts %}<tr><td><span class="pill {{ 'warn' if a.level == 'warn' else 'bad' if a.level == 'error' else '' }}">{{ a.kind }}</span></td><td>{{ a.message }}</td>
+        <td class="n"><form method="post" action="/alerts/{{ a.id }}/resolve"><button class="btn small ghost">Done</button></form></td></tr>
+      {% else %}<tr><td class="muted">No open alerts.</td></tr>{% endfor %}
+    </table>
+  </div>
+  <div class="card tight">
+    <h2>Biggest forecast misses, {{ yday | dmy }}</h2>
+    <table><tr><th>Dish</th><th class="n">Forecast</th><th class="n">Kitchen plan</th><th class="n">Sold</th><th class="n">Error</th></tr>
+      {% for r in (acc.rows if acc else [])[:6] %}<tr><td>{{ r.dish }}</td><td class="n">{{ r.forecast|num }}</td><td class="n">{{ r.cafe|num }}</td><td class="n">{{ r.actual|num }}</td>
+        <td class="n"><span class="pill {{ 'ok' if r.err|abs <= 0.1 else 'warn' }}">{{ '%+.0f' % (r.err*100) }}%</span></td></tr>
+      {% else %}<tr><td class="muted" colspan="5">No forecast to compare yet.</td></tr>{% endfor %}
+    </table>
+  </div>
+</div>
+<script>
+  const c = {{ chart | safe }};
+  lineChart(document.getElementById("acc"), c.labels, [{label: "AnnaLedger forecast", data: c.ours}, {label: "Kitchen's own plan", data: c.cafe}], "% of portions");
+</script>
+{% endblock %}

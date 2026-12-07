@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Buy list{% endblock %}
+{% block content %}
+{% if not plan %}<h1>Buy list</h1><p class="sub">No plan yet.</p>{% else %}
+<div class="spread">
+  <div><h1>Buy list, {{ plan.target_date | dmy }}</h1>
+    <p class="sub">From the {{ plan.status }} plan, after current stock, in pack sizes. Perishables for tomorrow; dry goods topped up for 7 days when low.</p></div>
+  <div class="row"><a class="btn ghost" href="/buy.txt" target="_blank">Supplier text</a>
+    <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('share').textContent);this.textContent='Copied'">Copy for supplier</button></div>
+</div>
+<div class="grid g3">
+  <div class="card stat"><div class="label">Total cost</div><div class="value">{{ total | inr }}</div><div class="note">at today's mandi or last paid price</div></div>
+  <div class="card stat"><div class="label">Less than the usual order</div><div class="value">{{ savings | inr }}</div><div class="note">perishables vs the last 4 same weekdays</div></div>
+  <div class="card stat"><div class="label">Items</div><div class="value">{{ lines | selectattr('to_buy', 'gt', 0) | list | length }}</div><div class="note">{{ lines | selectattr('price_stale') | list | length }} with prices not updated</div></div>
+</div>
+<div class="card tight" style="margin-top:14px">
+  <table>
+    <tr><th>Ingredient</th><th class="n">Needed</th><th class="n">In stock</th><th class="n">Buy</th><th class="n">Usual order</th><th class="n">Price / unit</th><th>Price source</th><th class="n">Cost</th></tr>
+    {% for b in lines %}
+    <tr style="{{ 'color:#9aa19c' if b.to_buy <= 0 }}">
+      <td><b>{{ b.ingredient.name }}</b> <span class="range">{{ b.ingredient.category }}</span></td>
+      <td class="n">{{ b.need | num(1) }} {{ b.ingredient.unit }}</td>
+      <td class="n">{{ b.in_stock | num(1) }}</td>
+      <td class="n"><b>{{ b.to_buy | num(1) if b.to_buy > 0 else '–' }}</b>{% if b.packs %} <span class="range">({{ b.packs }} × {{ b.ingredient.pack_size|num(1) }})</span>{% endif %}</td>
+      <td class="n">{{ b.naive_buy | num(1) if b.naive_buy else '–' }}</td>
+      <td class="n">₹{{ b.unit_price | num(2) }}</td>
+      <td>{{ b.price_source }}{% if b.price_stale %} <span class="pill warn">price not updated</span>{% endif %}</td>
+      <td class="n">{{ b.cost | inr if b.to_buy > 0 else '–' }}</td>
+    </tr>{% endfor %}
+  </table>
+</div>
+<details style="margin-top:14px"><summary>Supplier message preview</summary><pre class="msg" id="share">{{ share }}</pre></details>
+{% endif %}
+{% endblock %}

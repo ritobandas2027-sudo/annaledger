@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}AnnaLedger{% endblock %} · AnnaLedger</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/chart.umd.js"></script>
+  <script src="/static/charts.js"></script>
+</head>
+<body>
+<div class="layout">
+  <nav class="side">
+    <div class="brand">AnnaLedger</div>
+    <div class="kitchen">{{ kitchen }}</div>
+    {% set items = [("/", "Today"), ("/plan", "Production plan"), ("/buy", "Buy list"), ("/inventory", "Inventory"),
+                    ("/waste", "Waste"), ("/insights", "Insights")] %}
+    {% for href, label in items %}<a href="{{ href }}" class="{{ 'on' if path == href else '' }}">{{ label }}</a>{% endfor %}
+    <div class="group">Setup</div>
+    {% set items2 = [("/menu", "Menu and recipes"), ("/inbox", "Data inbox"), ("/sources", "Sources and settings")] %}
+    {% for href, label in items2 %}<a href="{{ href }}" class="{{ 'on' if path == href else '' }}">{{ label }}</a>{% endfor %}
+  </nav>
+  <main>
+    {% if sample %}<div class="banner">Sample data: a synthetic Gurugram office cafe. Upload real sales, recipes, bills and stock in the <a href="/inbox">Data inbox</a>.</div>{% endif %}
+    {% if request.query_params.get('msg') %}<div class="flash">{{ request.query_params.get('msg') }}</div>{% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>

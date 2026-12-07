@@ -1,0 +1,112 @@
+"""Nightly WhatsApp message (plan + buy list) and replies from the manager.
+
+Delivery goes through a provider (Gupshup today; any WhatsApp Business Cloud API
+provider can be added). With WHATSAPP_PROVIDER=log, messages are only written
+to the outbox and shown on the Today screen, which is how the app runs until a
+WhatsApp Business number and approved template exist.
+
+Replies: "ok" / "haan" approves the plan; "<dish> <number>" changes a dish
+(e.g. "dal makhani 150"). Every reply is logged as feedback.
+"""
+import difflib
+import re
+from datetime import date
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from . import config
+from .engine import plan as plan_engine
+from .engine import waste as waste_engine
+from .models import Outbox, Plan
+from .util import get_setting, inr, today_ist
+
+LABELS = {
+    "en": dict(title="AnnaLedger plan for", cook="Cook", buy="Buy list", total="Total", waste="Yesterday's waste",
+               reply="Reply OK to approve, or send a dish and number to change it (e.g. dal makhani 150).",
+               stale="price not updated", closed="Cafe closed", portions="portions"),
+    "hi": dict(title="AnnaLedger प्लान", cook="बनाना है", buy="खरीद सूची", total="कुल", waste="कल की बर्बादी",
+               reply="मंज़ूरी के लिए OK लिखें, या बदलने के लिए डिश और संख्या भेजें (जैसे dal makhani 150)।",
+               stale="भाव अपडेट नहीं", closed="कैफ़े बंद", portions="प्लेट"),
+}
+SLOT_NAMES = {"en": {"breakfast": "Breakfast", "lunch": "Lunch", "snacks": "Snacks"},
+              "hi": {"breakfast": "नाश्ता", "lunch": "लंच", "snacks": "स्नैक्स"}}
+
+
+def render_plan_message(db: Session, plan: Plan, lang: str | None = None) -> str:
+    lang = lang or get_setting(db, "whatsapp_language") or "en"
+    L = LABELS.get(lang, LABELS["en"])
+    lines = [f"*{L['title']} {plan.target_date:%a %d %b}*"]
+    if not plan.lines or all(l.final == 0 for l in plan.lines):
+        lines.append(L["closed"])
+        return "\n".join(lines)
+    for slot in ("breakfast", "lunch", "snacks"):
+        sl = [l for l in plan.lines if l.slot == slot and l.final > 0]
+        if not sl:
+            continue
+        lines.append(f"\n*{SLOT_NAMES[lang][slot]}* ({L['cook']})")
+        for l in sorted(sl, key=lambda x: -x.final):
+            lines.append(f"• {l.dish.name}: {l.final} {L['portions']} (~{l.cooked_kg} kg)")
+    buys = [b for b in plan.buy_lines if b.to_buy > 0]
+    if buys:
+        lines.append(f"\n*{L['buy']}*")
+        for b in sorted(buys, key=lambda x: -x.cost):
+            flag = f" ({L['stale']})" if b.price_stale else ""
+            q = f"{b.to_buy:g} {b.ingredient.unit}"
+            lines.append(f"• {b.ingredient.name}: {q} ≈ {inr(b.cost)}{flag}")
+        lines.append(f"{L['total']}: {inr(sum(b.cost for b in buys))}")
+    from .engine.data import last_trading_day
+
+    yday = last_trading_day(db, plan.target_date.fromordinal(plan.target_date.toordinal() - 1))
+    w = waste_engine.report(db, yday) if yday else {"total_value": 0}
+    if w["total_value"] > 0:
+        extra = f", {w['top_share']:.0%} from {w['top_name']}" if w["top_name"] else ""
+        lines.append(f"\n{L['waste']}: {inr(w['total_value'])}{extra}")
+    lines.append(f"\n{L['reply']}")
+    return "\n".join(lines)
+
+
+def send(db: Session, body: str, plan: Plan | None = None) -> Outbox:
+    to = get_setting(db, "manager_phone")
+    msg = Outbox(direction="out", to=to, body=body, plan_id=plan.id if plan else None, status="logged")
+    db.add(msg)
+    if config.WHATSAPP_PROVIDER == "gupshup" and to and config.GUPSHUP_API_KEY:
+        try:
+            r = httpx.post("https://api.gupshup.io/wa/api/v1/msg",
+                           headers={"apikey": config.GUPSHUP_API_KEY},
+                           data={"channel": "whatsapp", "source": config.GUPSHUP_SOURCE_NUMBER, "destination": to,
+                                 "src.name": config.GUPSHUP_APP_NAME,
+                                 "message": '{"type":"text","text":' + __import__("json").dumps(body) + "}"},
+                           timeout=config.HTTP_TIMEOUT)
+            msg.status = "sent" if r.status_code < 300 else "failed"
+        except httpx.HTTPError:
+            msg.status = "failed"
+    db.commit()
+    return msg
+
+
+APPROVE_WORDS = {"ok", "okay", "haan", "ha", "yes", "approve", "approved", "theek hai", "thik hai", "👍"}
+
+
+def handle_reply(db: Session, sender: str, text: str, run_date: date | None = None) -> str:
+    db.add(Outbox(direction="in", to=sender, body=text, status="received"))
+    run_date = run_date or today_ist()
+    plan = db.scalars(select(Plan).order_by(Plan.target_date.desc())).first()
+    if plan is None:
+        db.commit()
+        return "No plan to approve yet."
+    t = text.strip().lower()
+    if t in APPROVE_WORDS:
+        plan_engine.approve(db, plan, f"WhatsApp {sender}")
+        return f"Plan for {plan.target_date:%d %b} approved."
+    m = re.match(r"^(.*?)[\s:=-]+(\d+)\s*$", t)
+    if m:
+        names = {l.dish.name.lower(): l for l in plan.lines}
+        match = difflib.get_close_matches(m.group(1).strip(), list(names), n=1, cutoff=0.5)
+        if match:
+            line = names[match[0]]
+            plan_engine.edit_line(db, plan, line.id, int(m.group(2)), run_date)
+            return f"{line.dish.name} set to {line.final} portions. Reply OK to approve."
+    db.commit()
+    return "Sorry, I did not understand. Reply OK, or a dish and a number."

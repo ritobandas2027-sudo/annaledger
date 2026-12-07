@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Menu and recipes{% endblock %}
+{% block content %}
+<h1>Menu and recipes</h1>
+<p class="sub">Dishes, ingredient grams per portion, and costs. Recipes turn the forecast into the buy list, so keep them close to what the chef actually uses.</p>
+<div class="grid" style="grid-template-columns: 340px 1fr">
+  <div class="card tight">
+    <table><tr><th>Dish</th><th class="n">Price</th><th class="n">Food cost</th></tr>
+    {% for d in dishes %}<tr style="{{ 'background:#eef6f0' if sel and d.id == sel.id }}"><td><a href="/menu?dish={{ d.id }}">{{ d.name }}</a>{% if not d.active %} <span class="pill">off</span>{% endif %}<div class="range">{{ d.slots }}</div></td>
+      <td class="n">₹{{ d.price|num }}</td>
+      <td class="n">{% set fc = cost.get(d.id, 0) %}<span class="pill {{ 'bad' if d.price and fc/d.price >= 0.4 else 'ok' }}">{{ (fc / d.price) | pct if d.price else '–' }}</span></td></tr>{% endfor %}
+    <tr><td colspan="3"><a href="/menu?dish=0">+ Add a dish</a></td></tr></table>
+  </div>
+  <div>
+    <div class="card">
+      <h2>{{ sel.name if sel else 'New dish' }}</h2>
+      <form method="post" action="/menu/dish" class="kv">
+        <input type="hidden" name="dish_id" value="{{ sel.id if sel else '' }}">
+        <label>Name</label><input name="name" value="{{ sel.name if sel else '' }}" required>
+        <label>Category</label><input name="category" value="{{ sel.category if sel else 'main' }}">
+        <label>Meal slots</label><div class="row">{% for s in slots %}<label><input type="checkbox" name="slots" value="{{ s }}" {{ 'checked' if sel and s in sel.slot_list }}> {{ s }}</label>{% endfor %}</div>
+        <label>Price (₹)</label><input type="number" step="1" name="price" value="{{ sel.price if sel else 0 }}">
+        <label>Portion, cooked (g)</label><input type="number" step="1" name="portion_g" value="{{ sel.portion_g if sel else 250 }}">
+        <label>Batch size (cooked kg)</label><input type="number" step="0.5" name="batch_kg" value="{{ sel.batch_kg if sel else 10 }}">
+        <label>Contracted minimum</label><input type="number" name="min_portions" value="{{ sel.min_portions if sel else 0 }}">
+        <label>On the menu</label><input type="checkbox" name="active" {{ 'checked' if not sel or sel.active }}>
+        <span></span><div><button class="btn">Save dish</button></div>
+      </form>
+    </div>
+    {% if sel %}
+    <div class="card tight" style="margin-top:14px">
+      <h2>Recipe per portion · food cost ₹{{ cost.get(sel.id, 0) | num(1) }}</h2>
+      <table><tr><th>Ingredient</th><th class="n">Per portion</th><th class="n">Prep loss</th><th class="n">₹ / unit</th><th class="n">₹ per portion</th><th></th></tr>
+      {% for r in sel.recipe %}{% set u = r.qty_per_portion * (1 + r.prep_loss_pct/100) * (1 if r.ingredient.unit == 'pc' else 0.001) %}
+        <tr><td>{{ r.ingredient.name }}</td><td class="n">{{ r.qty_per_portion|num }} {{ 'pc' if r.ingredient.unit == 'pc' else ('ml' if r.ingredient.unit == 'l' else 'g') }}</td>
+          <td class="n">{{ r.prep_loss_pct|num }}%</td><td class="n">₹{{ r.ingredient.price_per_unit|num(1) }}/{{ r.ingredient.unit }}</td><td class="n">₹{{ (u * r.ingredient.price_per_unit)|num(2) }}</td>
+          <td class="n"><form method="post" action="/menu/recipe/{{ r.id }}/delete"><button class="btn small ghost">Remove</button></form></td></tr>{% endfor %}
+      </table>
+      <form method="post" action="/menu/dish/{{ sel.id }}/recipe" class="row" style="padding:12px 16px">
+        <select name="ingredient_id"><option value="">Ingredient…</option>{% for i in ingredients %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select>
+        <span class="muted">or new</span><input name="new_ingredient" placeholder="new ingredient" style="width:140px">
+        <select name="unit"><option>kg</option><option>l</option><option>pc</option></select>
+        <input class="num" name="qty" type="number" step="0.1" placeholder="g / ml / pc" required>
+        <input class="num" name="loss" type="number" step="1" placeholder="loss %">
+        <button class="btn">Add or update</button>
+      </form>
+    </div>
+    <details style="margin-top:14px"><summary>Ingredient prices, pack sizes and mandi mapping</summary>
+      <div class="card tight" style="margin-top:8px"><table><tr><th>Ingredient</th><th>₹ / unit</th><th>Pack</th><th>Shelf life (days)</th><th>Mandi commodity</th><th></th></tr>
+      {% for i in ingredients %}<tr><form method="post" action="/menu/ingredient/{{ i.id }}"><input type="hidden" name="dish" value="{{ sel.id }}">
+        <td>{{ i.name }} <span class="range">{{ i.unit }}</span></td>
+        <td><input class="num" name="price" type="number" step="0.01" value="{{ i.price_per_unit }}"></td>
+        <td><input class="num" name="pack_size" type="number" step="0.01" value="{{ i.pack_size }}"></td>
+        <td><input class="num" name="shelf_life_days" type="number" value="{{ i.shelf_life_days }}"></td>
+        <td><input name="mandi_commodity" value="{{ i.mandi_commodity or '' }}" style="width:130px"></td>
+        <td><button class="btn small ghost">Save</button></td></form></tr>{% endfor %}</table></div></details>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
