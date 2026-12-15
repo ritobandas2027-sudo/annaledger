@@ -119,7 +119,7 @@ templates.env.filters["spct"] = lambda x, d=0: "–" if x is None else ("0%" if 
 templates.env.filters["dmy"] = lambda d: d.strftime("%a %d %b") if d else ""
 templates.env.filters["qty"] = ui.qty
 templates.env.globals["SLOT_LABELS"] = ui.SLOT_LABELS
-STATIC_VERSION = "3"
+STATIC_VERSION = "4"
 
 
 def render(request: Request, name: str, db: Session, status_code: int = 200, **ctx):
