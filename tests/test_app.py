@@ -191,3 +191,9 @@ def test_setup_page_while_sample_cafe_loads(client):
     finally:
         SETUP["ready"] = True
     assert client.get("/api/health").json()["ready"] is True
+
+
+def test_render_health_check_on_root_is_cheap(client):
+    r = client.get("/", headers={"User-Agent": "Render/1.0"})
+    assert r.status_code == 200 and r.text == "ok"
+    assert client.head("/").status_code == 200
