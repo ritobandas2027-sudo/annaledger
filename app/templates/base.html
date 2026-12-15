@@ -4,11 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}AnnaLedger{% endblock %} · AnnaLedger</title>
-  <meta name="theme-color" content="#F7F4EE" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#121412" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F7F5EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0A1A14" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/static/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/tenor-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <script>
     // Theme before first paint: saved choice, else the system setting.
     (function () { var t = localStorage.getItem("theme"); if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; document.documentElement.dataset.theme = t; })();
@@ -29,7 +30,11 @@
 <div class="app">
   <nav class="side" aria-label="Main">
     <a class="brand" href="/"><span class="mark">{{ ui.icon('leaf') }}</span>AnnaLedger</a>
-    <div class="kitchen-name">{{ kitchen }}</div>
+    <a class="kitchen-switch" href="/sources" title="Kitchen settings"><i class="dot" aria-hidden="true"></i><span>{{ kitchen }}</span>{{ ui.icon('chevron-down') }}</a>
+    <a class="ask-launch" href="/ask" {% if path == '/ask' %}aria-current="page"{% endif %} data-ask-launch>{{ ui.icon('ask') }}Ask AnnaLedger<kbd aria-hidden="true">/</kbd></a>
+    <div class="group" style="padding-top:var(--s3)">Questions</div>
+    <ul class="recent" data-recent><li class="none">Questions you ask show up here.</li></ul>
+    <div class="group">Tonight</div>
     {% for href, label, hi, ic, paths in nav %}
     <a class="nav" href="{{ href }}" {% if path in paths %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}{{ label }}<span class="hi" lang="hi">{{ hi }}</span></a>
     {% endfor %}
@@ -38,9 +43,10 @@
     <a class="nav" href="{{ href }}" {% if path == href or (href == '/inbox' and path.startswith('/inbox')) %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}{{ label }}{% if href == '/inbox' and inbox_pending %}<span class="chip warn" style="margin-left:auto">{{ inbox_pending }}</span>{% else %}<span class="hi" lang="hi">{{ hi }}</span>{% endif %}</a>
     {% endfor %}
     <div class="foot">
-      <button class="btn ghost block" type="button" data-theme-toggle style="justify-content:flex-start;color:var(--ink-2)">
+      <button class="btn ghost block" type="button" data-theme-toggle style="justify-content:flex-start;color:var(--ink-2);min-height:36px;font-weight:500">
         <span data-theme-icon="dark">{{ ui.icon('moon') }}</span><span data-theme-icon="light" hidden>{{ ui.icon('sun') }}</span>
         <span data-theme-label>Dark mode</span></button>
+      <div class="side-card"><b>Tonight's brief</b><span>Plan and buy list on WhatsApp at {{ send_time_global }}. Reply OK to approve.</span></div>
     </div>
   </nav>
 
@@ -58,10 +64,11 @@
   </main>
 
   <nav class="tabbar" aria-label="Main">
-    {% for href, label, hi, ic, paths in nav %}
-    <a href="{{ href }}" {% if path in paths %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}<span>{{ label if label != 'Buy list' else 'Buy' }}</span><span class="hi" lang="hi">{{ hi }}</span></a>
-    {% endfor %}
-    <a href="/more" {% if path in ('/more', '/menu', '/inbox', '/sources') or path.startswith('/inbox') %}aria-current="page"{% endif %}>{{ ui.icon('grid') }}<span>More</span><span class="hi" lang="hi">और</span>{% if inbox_pending %}<span class="badge-dot" aria-label="{{ inbox_pending }} items need a look"></span>{% endif %}</a>
+    <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ ui.icon('plan') }}<span>Plan</span><span class="hi" lang="hi">प्लान</span></a>
+    <a href="/buy" {% if path == '/buy' %}aria-current="page"{% endif %}>{{ ui.icon('cart') }}<span>Buy</span><span class="hi" lang="hi">खरीद</span></a>
+    <a href="/ask" class="ask-tab" {% if path == '/ask' %}aria-current="page"{% endif %}><span class="bubble">{{ ui.icon('ask') }}</span><span>Ask</span></a>
+    <a href="/insights" {% if path == '/insights' %}aria-current="page"{% endif %}>{{ ui.icon('chart') }}<span>Insights</span><span class="hi" lang="hi">रिपोर्ट</span></a>
+    <a href="/more" {% if path in ('/more', '/menu', '/inbox', '/sources', '/inventory') or path.startswith('/inbox') %}aria-current="page"{% endif %}>{{ ui.icon('grid') }}<span>More</span><span class="hi" lang="hi">और</span>{% if inbox_pending %}<span class="badge-dot" aria-label="{{ inbox_pending }} items need a look"></span>{% endif %}</a>
   </nav>
 </div>
 
@@ -73,6 +80,7 @@
 <div class="overlay" data-overlay-el hidden role="alertdialog" aria-live="assertive" aria-label="Working"><div class="box"><span class="spinner" aria-hidden="true"></span><b data-overlay-text>Working…</b><span class="muted small">This takes about 15 seconds. Keep this page open.</span></div></div>
 
 <script src="/static/app.js?v={{ v }}" defer></script>
+<script src="/static/ask.js?v={{ v }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -28,11 +28,11 @@ Everything else supports that loop or measures how well it went.
 
 ### Navigation
 
-* Phone: a bottom tab bar with five items, each with an icon and an English + Hindi label:
-  **Plan · प्लान**, **Buy · खरीद**, **Stock · स्टॉक**, **Insights · रिपोर्ट**, **More · और**.
-  More opens a page with Menu, Data and Settings.
-* Tablet and desktop (≥ 960 px): a left sidebar with the same five, then a Setup group with Menu,
-  Data and Settings.
+* Phone: a bottom tab bar with five items: **Plan · प्लान**, **Buy · खरीद**, **Ask** (centre, filled),
+  **Insights · रिपोर्ट**, **More · और**. More opens Stock, Data, Menu and Settings.
+* Tablet and desktop (≥ 960 px): a quiet left sidebar: the kitchen, **Ask AnnaLedger**, recent
+  questions, then Tonight (Plan, Buy list, Stock, Insights) and Setup (Menu, Data, Settings), and a
+  small card with tonight's WhatsApp time.
 * The daily loop in taps, starting from opening the app: **1** Approve plan → **2** See buy list →
   **3** Share on WhatsApp. Changing a dish is one tap on − or + (or typing a number) on its card.
 
@@ -40,51 +40,61 @@ Everything else supports that loop or measures how well it went.
 
 ### Direction
 
-"A good kitchen ledger": warm paper, dark ink, a curry-leaf green for the action you should take
-and turmeric for things that need a look. Calm and dense enough to trust with money, friendly
-enough for 10 pm on a phone. Numbers are the hero: big, tabular, in Indian grouping (₹1,23,456).
+"A quiet ledger on good paper" (v3, Dec 2026). Warm paper, deep moss ink, one cool accent for
+anything AnnaLedger worked out by itself, and a terracotta for money lost. Big, light display type
+for headings and numbers; a plain sans for everything you read or tap. Calm enough to trust with
+money, warm enough for 10 pm on a phone. The app talks: you can ask it a question, and it tells
+you what it noticed before you ask. Numbers stay the hero, in Indian grouping (₹1,23,456).
 No gradients, no glassmorphism, no stock illustrations.
 
 ### Colour roles
 
 All colours are CSS custom properties on `:root`, swapped for dark mode under
-`[data-theme="dark"]` (set from the system setting, with a toggle in More that is remembered).
+`[data-theme="dark"]` (set from the system setting, with a toggle that is remembered). Dark mode is
+deep moss, not grey, with paper-coloured buttons.
 
 | Role | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#F7F4EE` | `#121412` | Page |
-| `--surface` | `#FFFFFF` | `#1B1E1B` | Cards, sheets |
-| `--surface-2` | `#F1EDE5` | `#242824` | Insets, table heads, stepper |
-| `--line` | `#E4DED2` | `#323731` | Borders, dividers |
-| `--ink` | `#1B1F1C` | `#ECEFEA` | Body text |
-| `--ink-2` | `#5C645E` | `#A3ACA5` | Secondary text (≥ 4.5:1 on bg and surface) |
-| `--primary` | `#1F6B4A` | `#5CC48F` | Primary buttons, links, selected nav |
-| `--on-primary` | `#FFFFFF` | `#08200F` | Text on primary |
-| `--primary-soft` | `#E3F1E8` | `#173325` | Success fills, approved state |
-| `--accent` | `#C77A12` (turmeric) | `#F0B254` | Edited values, highlights |
-| `--accent-ink` | `#8A520A` | `#F0B254` | Turmeric as text (the base accent is 3:1, so borders and icons only) |
-| `--accent-soft` | `#FBEFD9` | `#3A2C14` | "Needs a look" fills |
-| `--danger` | `#B42318` | `#FF8A7A` | Errors, price spikes |
-| `--danger-soft` | `#FDEBE8` | `#3B1D19` | Error fills |
-| `--up` / `--down` | danger / primary | same | Price up (bad) / price down (good) |
+| `--bg` | `#F7F5EE` paper | `#0A1A14` | Page |
+| `--surface` | `#FFFFFF` | `#10231B` | Cards, sheets |
+| `--surface-2` / `--side` | `#F1EEE6` | `#163026` / `#0D1F18` | Insets, sidebar |
+| `--line` | `#E5E0D5` | `#21392F` | Borders, dividers |
+| `--ink` | `#0A1A14` moss ink | `#F7F5EE` | Body text |
+| `--ink-2` | `#5A625C` | `#A7B2AA` | Secondary text (≥ 4.5:1) |
+| `--primary` | `#1F3B32` moss | `#F7F5EE` | Primary buttons, selected tab |
+| `--good` | `#2A7350` | `#79D3A0` | Money saved, on target, approved |
+| `--danger` | `#B0472A` terracotta | `#F28F6B` | Money lost, price up, errors |
+| `--band` | `#FBE7DC` | `#3A2219` | Shaded "problem" span on charts, bad chart notes |
+| `--ai`, `--ai-soft`, `--ai-ink` | `#2BCFD8`, `#EBF7F6`, `#0B6A70` | `#38E6EF`, `#0E2F31`, `#7FEAF0` | Anything AnnaLedger worked out: the "read" card, choices, confidence bar, focus ring |
+| `--accent` | `#B7791F` turmeric | `#E9B45A` | Edited values, "needs a look" |
 
-Charts use two series colours only: `--chart-1` = primary (AnnaLedger), `--chart-2` = a neutral
-warm grey (the kitchen's own plan, or "other"). A third, `--chart-3` = accent, only when a third
-series is unavoidable (bin sources).
+Charts: `--chart-1` moss (paper in dark) for the main measure, `--chart-2` sand for context or the
+kitchen's own plan (dashed), `--chart-3` terracotta for loss. A target is a dashed terracotta line
+with a filled label at the right edge.
 
 ### Type
 
-* Family: **Manrope** (bundled, variable 400–800) for Latin, **Noto Sans Devanagari** for Hindi
-  and the ₹ sign. System fallbacks after. Tabular figures everywhere numbers line up.
-* Scale (rem, 16 px base): `--t-xs 0.75` · `--t-sm 0.875` · `--t-md 1` · `--t-lg 1.125` ·
-  `--t-xl 1.375` · `--t-2xl 1.75` · `--t-3xl 2.25` (hero numbers).
-* Weights: 400 body, 600 labels and table heads, 700 headings, 800 hero numbers.
-* Hindi labels sit next to or under English at `--t-xs`, never replacing it.
+* **Display: Tenor Sans** (bundled, OFL), weight 400 only, tight tracking (−0.02 to −0.035 em).
+  Used for h1, h2, card headlines, hero numbers (stats, KPI tiles, the stepper) and primary buttons.
+* **Text: Manrope** (bundled, 400–800) for body, labels, tables and controls; **Noto Sans
+  Devanagari** for Hindi and the ₹ sign. Tabular figures wherever numbers line up.
+* Scale (rem): `--t-xs .75` · `--t-sm .875` · `--t-md 1` · `--t-lg 1.125` · `--t-xl 1.375` ·
+  `--t-2xl 1.875` · `--t-3xl 2.5` (page titles on desktop). Small caps labels are 11 px, +0.1 em.
+* Hindi labels sit next to or under English, never replacing it.
+
+### Motion
+
+* Page titles and the first block **rise**: 10 px up, from a 12 px blur, over 1 s on
+  `cubic-bezier(.22,1,.36,1)`, staggered by about 0.1 s.
+* Cards and answer blocks **pop** (8 px up, 97% scale, 0.5 s), staggered 60 ms in a group.
+* Chart lines draw in, bars grow from the axis, the confidence bar fills.
+* "Checking your data" ticks its steps one by one (about 0.4 s each) before the answer appears.
+* Everything is switched off under `prefers-reduced-motion`.
 
 ### Space, radius, shadow
 
 * Spacing on a 4 px grid: `--s1 4` · `--s2 8` · `--s3 12` · `--s4 16` · `--s5 24` · `--s6 32` · `--s7 48`.
-* Radius: `--r-sm 8` (inputs, chips) · `--r-md 12` (buttons) · `--r-lg 16` (cards) · `--r-full`.
+* Radius: `--r-sm 6` (buttons, chips, inputs) · `--r-md 8` (insets) · `--r-lg 12` (cards) · `--r-full`.
 * Shadows are quiet: `--shadow-1` for cards on hover and the sticky approve bar, `--shadow-2`
   for sheets and toasts. Cards rely on a 1 px line, not shadow.
 
@@ -109,6 +119,24 @@ series is unavoidable (bin sources).
 * **Empty state**: an icon, one sentence on what will appear here, and the one action that fills it.
 * **Sheet**: `<dialog>` for confirmations and the WhatsApp preview.
 
+### Ask AnnaLedger and the brief
+
+* **Ask** (`/ask`, the centre tab on phones, `/` from anywhere on a laptop): a question box with a
+  mic (browser speech recognition, `en-IN`), suggestions, and recent questions in the sidebar.
+  An answer is built from blocks, always in this order: a greeting on the first answer,
+  **Checked your data · N steps** (collapsible), **AnnaLedger's read** (cool card: what it compared,
+  a confidence %, source chips, finding chips), then text, number tiles, charts with a note
+  underneath, lists, and a **choice** with numbered options (keys 1–4). A choice can open a
+  **draft** (editable message, Reject / Copy / Open in WhatsApp). Nothing is sent or approved
+  without a tap.
+* Answers come from `app/engine/ask.py`: keyword topics in English, Hindi and Hinglish (plan, buy,
+  cost of an ingredient, waste, stock, accuracy, ideas, sales), each running the real engine. An
+  unknown question gets the list of what it can answer; nothing is made up.
+* **While you were closing** on the Plan screen: up to three cards found without being asked
+  (cost jumps, waste trend, forecast accuracy), each with a label chip, a display headline, one
+  line, a sparkline, **Ask why** and one action.
+* Feed problems (a source fell back) are one-line notices with Dismiss, not banners.
+
 ### States every screen has
 
 * **Loading**: buttons that start server work show a spinner; the nightly rebuild shows a
@@ -127,15 +155,16 @@ no paise unless it is a unit price.
 ### Accessibility (WCAG 2.2 AA)
 
 Text contrast ≥ 4.5:1 (checked for both themes), large text and UI ≥ 3:1; tap targets ≥ 44 px;
-visible focus ring (`--focus`, 3 px) on every control; skip link; landmarks; every input has a
+visible focus ring (`--focus`, 3 px, the cool accent) on every control; skip link; landmarks; every input has a
 label; status is never colour alone; `aria-live` for toasts and live totals; `lang="hi"` on Hindi
-text; motion is limited to 150–250 ms fades and slides and is switched off under
+text; every answer chart has a hidden data table for screen readers; motion is switched off under
 `prefers-reduced-motion`.
 
 ## 3. Information architecture
 
 ```
-Plan (home, /)            Tomorrow's plan: summary, approve, dish cards by meal, yesterday recap
+Plan (home, /)            Tomorrow's plan: summary, the brief, approve, dish cards by meal
+Ask (/ask)                Questions in, worked answers out (POST /api/ask)
  └─ Buy list (/buy)       By supplier, totals, change since yesterday, share, print
 Stock (/inventory)        Tonight's count (searchable), then losses by ingredient
 Insights (/insights)      Waste & savings · Accuracy · Ideas · Prices  (/waste → Waste tab)

@@ -8,8 +8,8 @@
 {% set approved = plan.status == 'approved' %}
 
 {% for a in alerts %}
-<div class="banner {{ 'bad' if a.level == 'error' else 'warn' }}">{{ ui.icon('alert') }}<div class="grow"><b>{{ a.kind }}.</b> {{ a.message }}</div>
-  <form method="post" action="/alerts/{{ a.id }}/resolve"><button class="btn ghost sm">Done</button></form></div>
+<div class="notice {{ 'bad' if a.level == 'error' else '' }}" role="status">{{ ui.icon('alert') }}<div class="grow"><b style="color:var(--ink)">{{ a.kind.replace('source:', '')|capitalize }}</b> · {{ a.message.split(': ', 1)[-1] }}</div>
+  <form method="post" action="/alerts/{{ a.id }}/resolve"><button class="btn ghost">Dismiss</button></form></div>
 {% endfor %}
 
 <header class="page-head">
@@ -56,6 +56,21 @@
     <span class="value" style="font-size:var(--t-xl);margin-top:4px">{% if acc and acc.dishes %}{{ acc.within10 }} of {{ acc.dishes }}{% else %}–{% endif %}</span>
     <span class="note">dishes on target{% if waste %} · {{ waste.total_value | inr }} wasted{% endif %}</span></a>
 </section>
+
+{% if brief %}
+<div class="brief-head"><h2>While you were closing</h2><p>Found without being asked · {{ today.strftime('%a %d %b') }}</p></div>
+<section class="brief stagger" aria-label="Things worth knowing tonight">
+  {% for b in brief %}
+  <article class="brief-card">
+    <div class="meta"><span class="n">{{ ui.icon('leaf') }}</span><span class="chip label {{ b.tone }}">{{ b.label }}</span><span>Tonight</span></div>
+    <h3>{{ b.title }}</h3>
+    <p>{{ b.text }}</p>
+    {{ ui.spark(b.spark, b.tone) }}
+    <div class="acts"><a class="btn" href="/ask?q={{ b.ask|urlencode }}">{{ ui.icon('ask', 'sm') }}Ask why</a><a class="btn ghost" href="{{ b.action[1] }}">{{ b.action[0] }}</a></div>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
 
 <nav class="slot-nav" aria-label="Meals">
   {% for slot, cs in cards.items() %}<a href="#slot-{{ slot }}">{{ SLOT_LABELS[slot][0] }} <span class="hi" lang="hi">{{ SLOT_LABELS[slot][1] }}</span> <span class="n">{{ cs|sum(attribute='line.final')|num }}</span></a>{% endfor %}

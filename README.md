@@ -34,7 +34,8 @@ The web app is built for a cafe manager on a phone at night, and works just as w
 
 | Screen | What it's for |
 |---|---|
-| **Plan** (home) | Tomorrow's plan: dish cards with − / + to change portions, the reason behind each number ("Rain + holiday, +18% vs usual"), one Approve button, and the WhatsApp message |
+| **Ask** | Ask a question by typing or voice ("why is our paneer bill up?", "kal kitna banana hai?"). It shows the steps it checked, its read with a confidence, charts and numbers from your own data, and a next step (approve, draft a WhatsApp order or supplier message) |
+| **Plan** (home) | Tomorrow's plan, with up to three things it noticed tonight ("While you were closing"): dish cards with − / + to change portions, the reason behind each number ("Rain + holiday, +18% vs usual"), one Approve button, and the WhatsApp message |
 | **Buy list** | What to order, grouped by supplier, with price changes since yesterday. Share on WhatsApp, copy or print |
 | **Stock** | Tonight's stock count (searchable), then what went missing over the last 14 days |
 | **Insights** | Waste and savings, forecast accuracy, ideas to cut cost, mandi prices |

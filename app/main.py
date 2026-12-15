@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from . import bills, collectors, config, ingest, ui, whatsapp
 from .collectors.holidays import WEEKDAY_HEADCOUNT
 from .db import SessionLocal, get_db, init_db, session_scope
-from .engine import accuracy, data, forecast, ledger, recommend
+from .engine import accuracy, ask as ask_engine, data, forecast, ledger, recommend
 from .engine import plan as plan_engine
 from .engine import waste as waste_engine
 from .models import (
@@ -72,7 +72,7 @@ templates.env.filters["spct"] = lambda x, d=0: "–" if x is None else ("0%" if 
 templates.env.filters["dmy"] = lambda d: d.strftime("%a %d %b") if d else ""
 templates.env.filters["qty"] = ui.qty
 templates.env.globals["SLOT_LABELS"] = ui.SLOT_LABELS
-STATIC_VERSION = "2"
+STATIC_VERSION = "3"
 
 
 def render(request: Request, name: str, db: Session, status_code: int = 200, **ctx):
@@ -80,7 +80,7 @@ def render(request: Request, name: str, db: Session, status_code: int = 200, **c
     ctx.update(request=request, kitchen=get_setting(db, "kitchen_name"), today=today_ist(),
                sample=get_setting(db, "sample_data") == "1", path=request.url.path, v=STATIC_VERSION,
                open_alerts=db.scalar(select(func.count()).select_from(Alert).where(Alert.resolved.is_(False))),
-               inbox_pending=pending, msg=request.query_params.get("msg", ""), msg_kind=request.query_params.get("kind", "ok"))
+               inbox_pending=pending, send_time_global=get_setting(db, "whatsapp_send_time") or "22:30", msg=request.query_params.get("msg", ""), msg_kind=request.query_params.get("kind", "ok"))
     return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
@@ -147,7 +147,30 @@ def home(request: Request, d: str | None = None, db: Session = Depends(get_db)):
                   season=season_for(plan.target_date) if plan else "", approver=get_setting(db, "approver_role"),
                   day_label=ui.day_label(plan.target_date, today_ist()) if plan else "",
                   just_approved=request.query_params.get("approved") == "1",
-                  send_time=get_setting(db, "whatsapp_send_time"))
+                  send_time=get_setting(db, "whatsapp_send_time"), brief=_safe_brief(db))
+
+
+def _safe_brief(db: Session) -> list[dict]:
+    try:
+        return ask_engine.brief(db)
+    except Exception:  # the brief is extra; the plan page must always load
+        log.exception("brief failed")
+        return []
+
+
+# ------------------------------------------------------------------ Ask AnnaLedger
+@app.get("/ask", response_class=HTMLResponse)
+def ask_page(request: Request, q: str = "", db: Session = Depends(get_db)):
+    return render(request, "ask.html", db, q=q[:300], suggestions=ask_engine.SUGGESTIONS)
+
+
+class AskIn(BaseModel):
+    q: str
+
+
+@app.post("/api/ask")
+def api_ask(body: AskIn, db: Session = Depends(get_db)):
+    return JSONResponse(ask_engine.answer(db, body.q))
 
 
 @app.get("/plan")
