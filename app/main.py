@@ -63,6 +63,9 @@ def _seed_worker():
         os.nice(10)
     except (AttributeError, OSError):
         pass
+    from .db import engine
+
+    engine.dispose(close=False)  # forked: never reuse the web server's open database connections
     _build_sample_cafe()
 
 
@@ -75,7 +78,10 @@ def _seed_sample_cafe(in_process: bool = False):
         else:
             import multiprocessing
 
-            proc = multiprocessing.get_context("spawn").Process(target=_seed_worker, name="seed", daemon=True)
+            # fork, not spawn: the child shares the already-imported libraries with the web server
+            # instead of loading a second copy, which keeps the pair under the free plan's 512 MB.
+            method = "fork" if "fork" in multiprocessing.get_all_start_methods() else "spawn"
+            proc = multiprocessing.get_context(method).Process(target=_seed_worker, name="seed", daemon=True)
             proc.start()
             proc.join()
             if proc.exitcode != 0:
@@ -130,6 +136,10 @@ This takes a few minutes the first time. The page refreshes by itself.</p></div>
 
 @app.middleware("http")
 async def setup_gate(request: Request, call_next):
+    # Render's health check hits "/" every few seconds (the dashboard default) and gives up after 5 s.
+    # The full plan page takes seconds on the free plan's tenth of a CPU, so answer the checker cheaply.
+    if request.url.path == "/" and request.headers.get("user-agent", "").startswith("Render"):
+        return PlainTextResponse("ok", headers={"Cache-Control": "no-store"})
     # Uptime pingers and some health checks send HEAD; answer it instead of 405.
     if request.method == "HEAD" and request.url.path in ("/", "/api/health"):
         return Response(status_code=200, headers={"Cache-Control": "no-store"})
