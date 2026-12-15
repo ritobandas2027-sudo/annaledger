@@ -33,6 +33,14 @@ KINDS = {
                      help="Client office calendar: closures and expected headcount %."),
 }
 
+FIELD_LABELS = {"date": "Date", "slot": "Meal (breakfast, lunch or snacks)", "dish": "Dish name", "qty": "Quantity",
+                "cooked": "Portions cooked", "price": "Price (₹)", "slots": "Meals it's served at", "ingredient": "Ingredient",
+                "unit": "Unit (kg, l or pc)", "qty_per_portion": "Grams per portion", "unit_price": "Price per unit (₹)",
+                "pack_size": "Pack size", "shelf_life_days": "Shelf life (days)", "prep_loss_pct": "Prep loss (%)",
+                "supplier": "Supplier", "category": "Category", "portion_g": "Portion (g)", "batch_kg": "Batch (kg)",
+                "min_portions": "Contracted minimum", "active": "On the menu", "mandi_commodity": "Mandi name",
+                "office_open": "Office open", "headcount_pct": "Headcount (%)", "holiday_name": "Holiday", "note": "Note"}
+
 ALIASES = {
     "date": ["date", "day", "sale_date", "bill_date", "business_date"],
     "slot": ["slot", "meal", "meal_slot", "session", "shift"],
@@ -244,6 +252,15 @@ def guess_mapping(df: pd.DataFrame, kind: str) -> dict[str, str]:
         for alias in [col] + ALIASES.get(col, []):
             if alias in df.columns and alias not in out.values():
                 out[col] = alias
+                break
+    # Second pass: a column whose name contains a known alias, e.g. "sold_qty" or "item_name_en".
+    for col in spec["required"] + spec["optional"]:
+        if col in out:
+            continue
+        for alias in [col] + ALIASES.get(col, []):
+            hit = next((c for c in df.columns if alias in str(c).split("_") and c not in out.values()), None)
+            if hit:
+                out[col] = hit
                 break
     return out
 

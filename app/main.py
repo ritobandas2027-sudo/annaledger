@@ -521,7 +521,7 @@ def _preview(request: Request, db: Session, token: str, kind: str, filename: str
             dry.rollback()
             dry.close()
     return render(request, "inbox_map.html", db, token=token, kind=kind, spec=spec, filename=filename,
-                  columns=list(raw.columns), mapping=mapping, missing=missing, sample=raw.head(6).fillna("").to_dict("records"),
+                  columns=list(raw.columns), mapping=mapping, labels=ingest.FIELD_LABELS, missing=missing, rows=raw.head(6).fillna("").to_dict("records"),
                   n_rows=len(raw), ok=ok, errors=errors)
 
 

@@ -50,7 +50,7 @@
         {% if b.price_stale %}<span class="chip warn">{{ ui.icon('clock') }}Price not updated</span>{% endif %}</div>
       <div class="qty"><b style="color:var(--ink);font-size:var(--t-md)">{{ b.to_buy | qty(b.ingredient.unit) }}</b>{% if b.packs and b.packs > 1 %} · {{ b.packs }} × {{ b.ingredient.pack_size | qty(b.ingredient.unit) }}{% endif %}
         <span class="sub">need {{ b.need | qty(b.ingredient.unit) }}, have {{ b.in_stock | qty(b.ingredient.unit) }}</span></div>
-      <div class="price">₹{{ b.unit_price | num(2 if b.unit_price < 100 else 0) }}/{{ b.ingredient.unit }}
+      <div class="price">₹{{ b.unit_price | num(2 if b.unit_price < 100 else 0) }}/{{ "L" if b.ingredient.unit == "l" else b.ingredient.unit }}
         {% if x.change is not none and x.change|abs >= 0.01 %}<br>{{ ui.delta(x.change, 'down') }} <span class="sr-only">since yesterday</span>{% endif %}
         <span class="sub">{{ b.price_source }}</span></div>
       <div class="cost">{{ b.cost | inr }}</div>

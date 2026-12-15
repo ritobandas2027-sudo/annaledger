@@ -111,7 +111,7 @@
 {% if week %}
 <section class="section" aria-labelledby="h-week">
   <div class="section-head"><h2 id="h-week">Next 7 days</h2><span class="count">expected portions, before the {{ plan.buffer_pct|round|int }}% buffer</span></div>
-  <div class="card flush"><div class="table-wrap"><table>
+  <div class="card flush"><div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table"><table>
     <thead><tr>{% for w in week %}<th class="n" scope="col">{{ w.d.strftime('%a') }}<span class="sub" style="text-transform:none;letter-spacing:0">{{ w.d.strftime('%d %b') }}</span></th>{% endfor %}</tr></thead>
     <tbody><tr>{% for w in week %}<td class="n" style="font-weight:700">{{ w.total | num if w.total else 'Closed' }}</td>{% endfor %}</tr></tbody>
   </table></div></div>

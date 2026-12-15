@@ -104,7 +104,7 @@
   <section class="card flush" aria-labelledby="h-mandi">
     <div class="card-head"><div><h2 id="h-mandi">Mandi prices</h2><p>{{ latest_mandi | dmy if latest_mandi else 'None yet' }} · ₹ per quintal</p></div></div>
     {% if mandi_rows %}
-    <div class="table-wrap" style="max-height:420px;overflow:auto"><table class="table-stack"><thead><tr><th scope="col">Commodity</th><th scope="col">Market</th><th class="n" scope="col">Min</th><th class="n" scope="col">Modal</th><th class="n" scope="col">Max</th></tr></thead><tbody>
+    <div class="table-wrap" style="max-height:420px;overflow:auto" tabindex="0" role="region" aria-label="Scrollable table"><table class="table-stack"><thead><tr><th scope="col">Commodity</th><th scope="col">Market</th><th class="n" scope="col">Min</th><th class="n" scope="col">Modal</th><th class="n" scope="col">Max</th></tr></thead><tbody>
     {% for m in mandi_rows %}<tr><td class="lead" data-label="Commodity">{{ m.commodity|capitalize }}<span class="sub">{{ m.source }}</span></td><td data-label="Market">{{ m.market }}</td><td class="n" data-label="Min">{{ m.min_price|num }}</td><td class="n" data-label="Modal"><b>{{ m.modal_price|num }}</b></td><td class="n" data-label="Max">{{ m.max_price|num }}</td></tr>{% endfor %}
     </tbody></table></div>
     {% else %}{{ ui.empty('tag', "No mandi prices yet", "Refresh the mandi source. Prices arrive from about 8 pm.") }}{% endif %}

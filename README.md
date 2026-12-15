@@ -27,25 +27,43 @@ AUTO_SEED=0 uvicorn app.main:app    # or start empty and upload your own data
 
 Tests: `pytest -q`.
 
+## Screens
+
+The web app is built for a cafe manager on a phone at night, and works just as well on a laptop.
+`DESIGN.md` has the design system (colours, type, components, states) and the reasons behind the layout.
+
+| Screen | What it's for |
+|---|---|
+| **Plan** (home) | Tomorrow's plan: dish cards with − / + to change portions, the reason behind each number ("Rain + holiday, +18% vs usual"), one Approve button, and the WhatsApp message |
+| **Buy list** | What to order, grouped by supplier, with price changes since yesterday. Share on WhatsApp, copy or print |
+| **Stock** | Tonight's stock count (searchable), then what went missing over the last 14 days |
+| **Insights** | Waste and savings, forecast accuracy, ideas to cut cost, mandi prices |
+| **More** | Menu and recipes, Data (uploads, bills, bin labels) and Settings |
+
+The daily loop is three taps: Approve plan → See buy list → Share on WhatsApp. Uploads go through a
+check step: drop a CSV or Excel file, match its columns, see which rows would fail and why, then import.
+Pages the manager has opened keep working offline (a service worker keeps the last copy), and the
+app has a light and a dark theme, Hindi labels on the main navigation, and ₹ in Indian grouping.
+
 ## What it does
 
 | Module | Where | State in this version |
 |---|---|---|
 | Kitchen setup | Menu and recipes | Dishes, slots, price, portion weight, batch size, contracted minimum; recipe grams per portion with prep loss; ingredient prices, pack sizes, shelf life, mandi mapping |
-| Sales connector | Data inbox | CSV or Excel upload (column names are matched loosely). HungerBox/POS API later |
+| Sales connector | Data | CSV or Excel upload (column names are matched loosely). HungerBox/POS API later |
 | Context feeds | Sources and settings | Fetches mandi prices, weather and holidays on a schedule, with fallbacks and a status screen |
-| Purchases and stock | Data inbox, Inventory | Bills by CSV, or bill photo/PDF read by Claude into lines the manager confirms. Nightly stock count screen |
-| Kitchen ledger | Inventory | opening + bought − used = expected; expected − counted = inventory waste, per ingredient per day, in ₹ |
-| Demand engine | Production plan | Portions per dish per meal slot for the next 7 days with a low–high range and the reasons; plan and buy list for tomorrow |
-| Inventory waste | Inventory, Waste | Daily, by ingredient, in kg and ₹ |
+| Purchases and stock | Data, Stock | Bills by CSV, or bill photo/PDF read by Claude into lines the manager confirms. Nightly stock count screen |
+| Kitchen ledger | Stock | opening + bought − used = expected; expected − counted = inventory waste, per ingredient per day, in ₹ |
+| Demand engine | Plan | Portions per dish per meal slot for the next 7 days with a low–high range and the reasons; plan and buy list for tomorrow |
+| Inventory waste | Stock, Insights | Daily, by ingredient, in kg and ₹ |
 | Recommendations | Insights | Portion size, over-cooking, hero products, reprice, drop or make-to-order, cheaper swaps when mandi prices spike, stock up when they dip; each with its evidence |
-| Owner outputs | Today | Nightly WhatsApp message (English or Hindi) with plan, buy list and yesterday's waste; replies "OK" or "dal makhani 150" approve or edit |
-| Bin connector | Waste, Data inbox | `POST /api/bin/events`; waste by source (plate, kitchen, washing); label review queue |
-| Accuracy tracking | Today, Insights | Forecast error per dish per day vs the kitchen's own plan; bin dish-recognition accuracy |
+| Owner outputs | Plan | Nightly WhatsApp message (English or Hindi) with plan, buy list and yesterday's waste; replies "OK" or "dal makhani 150" approve or edit |
+| Bin connector | Insights, Data | `POST /api/bin/events`; waste by source (plate, kitchen, washing); label review queue |
+| Accuracy tracking | Plan, Insights | Forecast error per dish per day vs the kitchen's own plan; bin dish-recognition accuracy |
 
 ### The nightly run
 
-`python -m app.pipeline` (or the scheduler inside the app, or the button on Today):
+`python -m app.pipeline` (or the scheduler inside the app, or Refresh data on the Plan screen):
 
 1. Refresh public data: mandi prices, weather, holidays.
 2. Forecast portions per dish per slot for the next 7 days.
@@ -78,7 +96,7 @@ data; the real test is the cafe's history.
 | Weather | Open-Meteo (no key) | – | Monthly normals for Gurugram |
 | Holidays | Calendarific (needs a free key) | Built-in table, approximate festival dates | Team adds days on the Sources screen |
 | Season | Computed from the date | – | – |
-| Office calendar | Client upload (Data inbox) or manual days | Weekday profile: closed Sunday, 35% Saturday, 85% Friday | – |
+| Office calendar | Client upload (Data) or manual days | Weekday profile: closed Sunday, 35% Saturday, 85% Friday | – |
 
 Every mandi row is validated (modal between min and max, sane range); a jump of more than 60% from
 the last value is held back as an alert instead of feeding the forecast. The scrapers are
@@ -87,7 +105,7 @@ best-effort: government sites change pages without notice, so test them in the f
 
 ### Uploading real data
 
-Data inbox → pick the type → upload CSV or Excel. Download a template for each type from the same
+More → Data → pick the type → drop a CSV or Excel file → match the columns → import. Download a template for each type from the same
 screen (`sample_data/templates/`). Types: sales, production (what the kitchen cooked), menu,
 ingredients, recipes, purchases, stock, calendar. Bad rows are listed with the reason; good rows
 are saved. Re-uploading the same day and dish replaces the old value.
@@ -107,12 +125,12 @@ curl -X POST localhost:8000/api/bin/events -H 'content-type: application/json' -
 ```
 
 `source` is plate, kitchen or washing. `dish_guess` and `confidence` are optional (for when
-recognition runs on the device). Low-confidence labels show up in the Data inbox for review, and
+recognition runs on the device). Low-confidence labels show up on the Data screen for review, and
 the reviewed share that was right is the recognition accuracy.
 
 ### WhatsApp
 
-With `WHATSAPP_PROVIDER=log` (default) messages are kept in the app and shown on Today. To send them,
+With `WHATSAPP_PROVIDER=log` (default) messages are kept in the app and shown on the Plan screen (WhatsApp message). To send them,
 set up a WhatsApp Business number with Gupshup, set the keys in `.env` and the manager's number in
 Settings. Point the provider's inbound webhook at `POST /api/whatsapp/inbound` with
 `{"sender": "...", "text": "..."}` (adapt to the provider's payload). Note that business-initiated
