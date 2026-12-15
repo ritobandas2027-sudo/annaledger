@@ -42,13 +42,13 @@ log = logging.getLogger("annaledger")
 HERE = os.path.dirname(__file__)
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    init_db()
-    with session_scope() as db:
-        empty = db.scalar(select(func.count()).select_from(Dish)) == 0
-    if empty and os.getenv("AUTO_SEED", "1") == "1":
-        log.info("Empty database: loading the sample cafe (about 15 seconds)")
+SETUP = {"ready": True, "error": ""}
+
+
+def _seed_sample_cafe():
+    """Load the sample cafe and build tomorrow's plan. Runs in the background on first start, so the
+    web server can answer (with a "setting up" page) while it works: on a small host this takes minutes."""
+    try:
         from .seed import seed
 
         seed()
@@ -56,13 +56,60 @@ async def lifespan(app: FastAPI):
             forecast.backfill(db, today_ist() - timedelta(days=1), 28)
         with session_scope() as db:
             nightly_run(db, refresh_sources=False, send=False)
+        log.info("Sample cafe ready")
+    except Exception as exc:  # noqa: BLE001 - shown on the setup page and in the log
+        log.exception("Loading the sample cafe failed")
+        SETUP["error"] = str(exc)
+    finally:
+        SETUP["ready"] = True
+        _start_scheduler()  # only now: its data fetches would collide with the seed's rows
+
+
+def _start_scheduler():
     if config.SCHEDULER_ENABLED:
         from . import scheduler
 
         scheduler.start()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    with session_scope() as db:
+        empty = db.scalar(select(func.count()).select_from(Dish)) == 0
+    if empty and os.getenv("AUTO_SEED", "1") == "1":
+        log.info("Empty database: loading the sample cafe in the background")
+        SETUP["ready"] = False
+        if os.getenv("SEED_IN_BACKGROUND", "1") == "1":
+            import threading
+
+            threading.Thread(target=_seed_sample_cafe, name="seed", daemon=True).start()
+        else:
+            _seed_sample_cafe()
+    else:
+        _start_scheduler()
     yield
 
+
 app = FastAPI(title="AnnaLedger", lifespan=lifespan)
+SETUP_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="8">
+<title>Setting up · AnnaLedger</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;
+font:16px/1.5 system-ui,sans-serif;background:#F7F4EE;color:#1B1F1C;text-align:center;padding:24px}
+.s{width:40px;height:40px;margin:0 auto 16px;border-radius:50%;border:4px solid #1F6B4A;border-right-color:transparent;
+animation:r .8s linear infinite}@keyframes r{to{transform:rotate(360deg)}}p{color:#5C645E;max-width:36ch;margin:8px auto 0}
+@media (prefers-reduced-motion:reduce){.s{animation-duration:2s}}</style></head><body><div><div class="s"></div>
+<b>Setting up the sample cafe…</b><p>AnnaLedger is building six months of sample sales and tomorrow's plan.
+This takes a few minutes the first time. The page refreshes by itself.</p></div></body></html>"""
+
+
+@app.middleware("http")
+async def setup_gate(request: Request, call_next):
+    if not SETUP["ready"] and not request.url.path.startswith(("/static", "/api/health")):
+        return HTMLResponse(SETUP_PAGE, status_code=503, headers={"Retry-After": "8", "Cache-Control": "no-store"})
+    return await call_next(request)
+
+
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(HERE, "templates"))
 templates.env.filters["inr"] = inr
@@ -72,7 +119,7 @@ templates.env.filters["spct"] = lambda x, d=0: "–" if x is None else ("0%" if 
 templates.env.filters["dmy"] = lambda d: d.strftime("%a %d %b") if d else ""
 templates.env.filters["qty"] = ui.qty
 templates.env.globals["SLOT_LABELS"] = ui.SLOT_LABELS
-STATIC_VERSION = "3"
+STATIC_VERSION = "4"
 
 
 def render(request: Request, name: str, db: Session, status_code: int = 200, **ctx):
@@ -829,6 +876,13 @@ def api_forecast(db: Session = Depends(get_db)):
 
 
 @app.get("/api/health")
-def api_health(db: Session = Depends(get_db)):
+def api_health(request: Request):
+    if not SETUP["ready"]:
+        return {"ok": True, "ready": False}
+    with session_scope() as db:
+        return {"ready": True, **_health(db)}
+
+
+def _health(db: Session):
     return {"ok": True, "dishes": db.scalar(select(func.count()).select_from(Dish)),
             "last_plan": str(db.scalar(select(func.max(Plan.target_date))))}
