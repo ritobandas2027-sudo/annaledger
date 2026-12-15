@@ -5,6 +5,7 @@ from datetime import date, timedelta
 
 os.environ.setdefault("ANNALEDGER_DATA_DIR", tempfile.mkdtemp(prefix="annaledger-test-"))
 os.environ["SCHEDULER_ENABLED"] = "0"
+os.environ["SEED_IN_BACKGROUND"] = "0"  # tests need the sample cafe before the first request
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -177,3 +178,16 @@ def test_ask_answers_from_kitchen_data(client):
 def test_plan_shows_the_brief(client):
     html = client.get("/").text
     assert "While you were closing" in html and "/ask?q=" in html
+
+
+def test_setup_page_while_sample_cafe_loads(client):
+    from app.main import SETUP
+
+    SETUP["ready"] = False
+    try:
+        r = client.get("/", headers={"accept": "text/html"})
+        assert r.status_code == 503 and "Setting up the sample cafe" in r.text
+        assert client.get("/api/health").json() == {"ok": True, "ready": False}
+    finally:
+        SETUP["ready"] = True
+    assert client.get("/api/health").json()["ready"] is True
