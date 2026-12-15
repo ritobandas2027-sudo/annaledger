@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Check columns{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <div class="eyebrow"><a href="/inbox" class="row" style="gap:4px;text-decoration:none">{{ ui.icon('chevron-left', 'sm') }}Data</a></div>
+    <h1>Check the columns</h1>
+    <p class="lead"><b>{{ filename }}</b> · {{ n_rows|num }} rows of {{ kind }}. Match each field to a column in your file, then import.</p>
+  </div>
+</header>
+<ol class="steps" aria-label="Steps"><li class="done">Choose file</li><li aria-current="step">Check columns</li><li>Import</li></ol>
+
+<form method="post" action="/inbox/import/{{ token }}" class="grid lg-side" id="map-form">
+  <div class="stack">
+    <section class="card" aria-labelledby="h-map">
+      <div class="card-head"><div><h2 id="h-map">Match fields</h2><p>We guessed from the column names. Change any that are wrong.</p></div></div>
+      <div class="form-grid cols-2">
+        {% for f in spec.required + spec.optional %}{% set req = f in spec.required %}
+        <div class="field">
+          <label for="map-{{ f }}">{{ f|replace('_', ' ')|capitalize }}{% if not req %} <span class="muted" style="font-weight:500">(optional)</span>{% endif %}</label>
+          <select id="map-{{ f }}" class="select" name="map_{{ f }}" {% if req and f in missing %}aria-invalid="true" aria-describedby="err-{{ f }}"{% endif %}>
+            <option value="">{{ 'Pick a column…' if req else 'Not in my file' }}</option>
+            {% for c in columns %}<option value="{{ c }}" {{ 'selected' if mapping.get(f) == c }}>{{ c }}</option>{% endfor %}
+          </select>
+          {% if req and f in missing %}<span class="error" id="err-{{ f }}">{{ ui.icon('alert', 'sm') }}Required. Pick the column that holds the {{ f|replace('_', ' ') }}.</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      <div class="form-actions mt-4"><button class="btn" formaction="/inbox/preview/{{ token }}">{{ ui.icon('refresh', 'sm') }}<span class="spinner" aria-hidden="true"></span>Check again</button></div>
+    </section>
+
+    <section class="card flush" aria-labelledby="h-prev">
+      <div class="card-head"><div><h2 id="h-prev">Preview</h2><p>First {{ sample|length }} rows as they are in the file</p></div></div>
+      <div class="table-wrap"><table class="preview-table">
+        <thead><tr>{% for c in columns %}<th scope="col">{{ c }}{% for f, col in mapping.items() if col == c %}<span class="sub" style="color:var(--primary);text-transform:none;letter-spacing:0">→ {{ f|replace('_',' ') }}</span>{% endfor %}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in sample %}<tr>{% for c in columns %}<td>{{ r[c] }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+  </div>
+
+  <aside class="stack">
+    <section class="card" aria-labelledby="h-check" aria-live="polite">
+      <h2 id="h-check">Check</h2>
+      {% if missing %}
+        <div class="banner bad mt-3" style="margin-bottom:0">{{ ui.icon('alert') }}<div class="grow">Pick a column for <b>{{ missing|map('replace', '_', ' ')|join(', ') }}</b>, then check again.</div></div>
+      {% else %}
+        <dl class="kv mt-3">
+          <dt>Ready to save</dt><dd style="color:var(--primary)">{{ ok|num }} rows</dd>
+          <dt>Need fixing</dt><dd style="color:{{ 'var(--danger)' if errors else 'inherit' }}">{{ errors|length }} rows</dd>
+        </dl>
+        {% if not errors %}<p class="small mt-3">{{ ui.icon('check', 'sm') }} Every row looks good.</p>{% endif %}
+      {% endif %}
+      <div class="mt-4 stack" style="gap:var(--s2)">
+        <button class="btn primary lg block" {{ 'disabled' if missing or not ok }}>{{ ui.icon('upload') }}<span class="spinner" aria-hidden="true"></span>Import {{ ok|num }} rows</button>
+        <a class="btn ghost block" href="/inbox">Cancel</a>
+      </div>
+      {% if errors %}<p class="xs muted mt-3">Rows that need fixing are skipped. Fix them in your file and upload it again; re-uploading the same day and dish replaces the old value.</p>{% endif %}
+    </section>
+    {% if errors %}
+    <section class="card flush" aria-labelledby="h-errs">
+      <div class="card-head"><div><h2 id="h-errs">Rows to fix</h2><p>Row numbers match your spreadsheet</p></div></div>
+      <ul class="errors">{% for e in errors[:30] %}<li>{{ ui.icon('alert') }}<span>{{ e|capitalize }}</span></li>{% endfor %}
+        {% if errors|length > 30 %}<li><span class="muted">and {{ errors|length - 30 }} more</span></li>{% endif %}</ul>
+    </section>
+    {% endif %}
+  </aside>
+</form>
+{% endblock %}

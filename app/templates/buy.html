@@ -1,34 +1,78 @@
 {% extends "base.html" %}
 {% block title %}Buy list{% endblock %}
 {% block content %}
-{% if not plan %}<h1>Buy list</h1><p class="sub">No plan yet.</p>{% else %}
-<div class="spread">
-  <div><h1>Buy list, {{ plan.target_date | dmy }}</h1>
-    <p class="sub">From the {{ plan.status }} plan, after current stock, in pack sizes. Perishables for tomorrow; dry goods topped up for 7 days when low.</p></div>
-  <div class="row"><a class="btn ghost" href="/buy.txt" target="_blank">Supplier text</a>
-    <button class="btn" onclick="navigator.clipboard.writeText(document.getElementById('share').textContent);this.textContent='Copied'">Copy for supplier</button></div>
-</div>
-<div class="grid g3">
-  <div class="card stat"><div class="label">Total cost</div><div class="value">{{ total | inr }}</div><div class="note">at today's mandi or last paid price</div></div>
-  <div class="card stat"><div class="label">Less than the usual order</div><div class="value">{{ savings | inr }}</div><div class="note">perishables vs the last 4 same weekdays</div></div>
-  <div class="card stat"><div class="label">Items</div><div class="value">{{ lines | selectattr('to_buy', 'gt', 0) | list | length }}</div><div class="note">{{ lines | selectattr('price_stale') | list | length }} with prices not updated</div></div>
-</div>
-<div class="card tight" style="margin-top:14px">
-  <table>
-    <tr><th>Ingredient</th><th class="n">Needed</th><th class="n">In stock</th><th class="n">Buy</th><th class="n">Usual order</th><th class="n">Price / unit</th><th>Price source</th><th class="n">Cost</th></tr>
-    {% for b in lines %}
-    <tr style="{{ 'color:#9aa19c' if b.to_buy <= 0 }}">
-      <td><b>{{ b.ingredient.name }}</b> <span class="range">{{ b.ingredient.category }}</span></td>
-      <td class="n">{{ b.need | num(1) }} {{ b.ingredient.unit }}</td>
-      <td class="n">{{ b.in_stock | num(1) }}</td>
-      <td class="n"><b>{{ b.to_buy | num(1) if b.to_buy > 0 else '–' }}</b>{% if b.packs %} <span class="range">({{ b.packs }} × {{ b.ingredient.pack_size|num(1) }})</span>{% endif %}</td>
-      <td class="n">{{ b.naive_buy | num(1) if b.naive_buy else '–' }}</td>
-      <td class="n">₹{{ b.unit_price | num(2) }}</td>
-      <td>{{ b.price_source }}{% if b.price_stale %} <span class="pill warn">price not updated</span>{% endif %}</td>
-      <td class="n">{{ b.cost | inr if b.to_buy > 0 else '–' }}</td>
-    </tr>{% endfor %}
-  </table>
-</div>
-<details style="margin-top:14px"><summary>Supplier message preview</summary><pre class="msg" id="share">{{ share }}</pre></details>
+{% if not plan %}
+  <div class="page-head"><div><h1>Buy list <span class="hi" lang="hi">खरीद सूची</span></h1></div></div>
+  <div class="card">{{ ui.empty('cart', "No buy list yet", "The buy list comes from tomorrow's plan. Build the plan first and the list appears here.", "/", "Go to the plan") }}</div>
+{% else %}
+<header class="page-head">
+  <div>
+    <div class="eyebrow">{{ ui.icon('calendar', 'sm') }}For {{ plan.target_date | dmy }} ·
+      {% if plan.status == 'approved' %}<span class="chip ok">{{ ui.icon('check') }}Plan approved</span>{% else %}<span class="chip warn">Plan not approved yet</span>{% endif %}</div>
+    <h1>Buy list <span class="hi" lang="hi">खरीद सूची</span></h1>
+    <p class="lead">What to order after today's stock, rounded up to pack sizes. Perishables cover {{ day_label|lower }}; dry goods are topped up for the week when they run low.</p>
+  </div>
+  <div class="actions share-actions no-print">
+    <a class="btn primary" href="https://wa.me/?text={{ share | urlencode }}" target="_blank" rel="noopener" data-share="share-text">{{ ui.icon('whatsapp') }}Share on WhatsApp</a>
+    <button class="btn" type="button" data-copy="share-text">{{ ui.icon('copy') }}Copy</button>
+    <button class="btn" type="button" data-print>{{ ui.icon('print') }}Print</button>
+  </div>
+</header>
+
+<div class="print-only" style="margin-bottom:12pt"><b>{{ kitchen }}</b> · Order for {{ plan.target_date | dmy }} · printed {{ today | dmy }}</div>
+
+{% if plan.status != 'approved' %}
+<div class="banner warn no-print">{{ ui.icon('alert') }}<div class="grow">This list follows a plan that isn't approved yet. It will change if someone edits the plan.</div>
+  <a class="btn sm" href="/?d={{ plan.target_date }}">Review plan</a></div>
+{% endif %}
+
+<section class="summary" aria-label="Order summary">
+  <div class="stat"><span class="label">Order total</span><span class="value">{{ total | inr }}</span><span class="note">{{ items }} items · at today's prices</span></div>
+  <div class="stat"><span class="label">Less than usual</span><span class="value" style="color:var(--primary)">{{ savings | inr }}</span><span class="note">vs the last 4 {{ plan.target_date.strftime('%A') }}s' orders</span></div>
+  <div class="stat"><span class="label">Price rises</span><span class="value">{{ up|length }}</span><span class="note">{% if up %}{{ up[0].b.ingredient.name }}{% if up|length > 1 %} and {{ up|length - 1 }} more{% endif %} up since yesterday{% else %}nothing up 5% or more since yesterday{% endif %}</span></div>
+  <div class="stat"><span class="label">Old prices</span><span class="value">{{ stale }}</span><span class="note">{{ 'items whose mandi price is not updated' if stale else 'all prices are fresh' }}</span></div>
+</section>
+
+{% if not groups %}
+<div class="card mt-4">{{ ui.empty('check', "Nothing to buy", "You have enough stock for this plan. Check the stock count tonight to be sure.", "/inventory", "Count stock") }}</div>
+{% endif %}
+
+{% for g in groups %}
+<section class="card flush supplier" aria-labelledby="sup-{{ loop.index }}">
+  <div class="card-head">
+    <div><h3 id="sup-{{ loop.index }}">{{ ui.icon('truck', 'sm') }}{{ g.name }}</h3><p>{{ g['items']|length }} item{{ 's' if g['items']|length != 1 }}</p></div>
+    <b class="num" style="font-size:var(--t-lg)">{{ g.total | inr }}</b>
+  </div>
+  <ul class="items">
+    {% for x in g['items'] %}{% set b = x.b %}
+    <li>
+      <div class="what-cell"><div class="what">{{ b.ingredient.name }}</div>
+        {% if b.price_stale %}<span class="chip warn">{{ ui.icon('clock') }}Price not updated</span>{% endif %}</div>
+      <div class="qty"><b style="color:var(--ink);font-size:var(--t-md)">{{ b.to_buy | qty(b.ingredient.unit) }}</b>{% if b.packs and b.packs > 1 %} · {{ b.packs }} × {{ b.ingredient.pack_size | qty(b.ingredient.unit) }}{% endif %}
+        <span class="sub">need {{ b.need | qty(b.ingredient.unit) }}, have {{ b.in_stock | qty(b.ingredient.unit) }}</span></div>
+      <div class="price">₹{{ b.unit_price | num(2 if b.unit_price < 100 else 0) }}/{{ b.ingredient.unit }}
+        {% if x.change is not none and x.change|abs >= 0.01 %}<br>{{ ui.delta(x.change, 'down') }} <span class="sr-only">since yesterday</span>{% endif %}
+        <span class="sub">{{ b.price_source }}</span></div>
+      <div class="cost">{{ b.cost | inr }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+
+{% if skipped %}
+<details class="card mt-4 no-print">
+  <summary class="spread" style="cursor:pointer;min-height:32px"><b>Already in stock · {{ skipped|length }} items</b>{{ ui.icon('chevron-down') }}</summary>
+  <ul class="items mt-3" style="margin:var(--s3) calc(-1 * var(--s4)) calc(-1 * var(--s4))">
+    {% for b in skipped %}<li class="simple"><div class="what" style="font-weight:600">{{ b.ingredient.name }}</div><div class="price">have {{ b.in_stock | qty(b.ingredient.unit) }}, need {{ b.need | qty(b.ingredient.unit) }}</div></li>{% endfor %}
+  </ul>
+</details>
+{% endif %}
+
+<details class="card mt-4 no-print">
+  <summary class="spread" style="cursor:pointer;min-height:32px"><b>Message for suppliers</b>{{ ui.icon('chevron-down') }}</summary>
+  <div class="wa-thread mt-3"><div class="wa-bubble" id="share-text">{{ share }}</div></div>
+  <p class="small muted mt-2">Plain-text version for SMS or email: <a href="/buy.txt" target="_blank">open</a>.</p>
+</details>
 {% endif %}
 {% endblock %}

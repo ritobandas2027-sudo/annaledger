@@ -1,30 +1,78 @@
-<!doctype html>
+{% import "_ui.html" as ui %}<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}AnnaLedger{% endblock %} · AnnaLedger</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/chart.umd.js"></script>
-  <script src="/static/charts.js"></script>
+  <meta name="theme-color" content="#F7F4EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121412" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    // Theme before first paint: saved choice, else the system setting.
+    (function () { var t = localStorage.getItem("theme"); if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; document.documentElement.dataset.theme = t; })();
+  </script>
+  <link rel="stylesheet" href="/static/style.css?v={{ v }}">
+  {% block head %}{% endblock %}
 </head>
 <body>
-<div class="layout">
-  <nav class="side">
-    <div class="brand">AnnaLedger</div>
-    <div class="kitchen">{{ kitchen }}</div>
-    {% set items = [("/", "Today"), ("/plan", "Production plan"), ("/buy", "Buy list"), ("/inventory", "Inventory"),
-                    ("/waste", "Waste"), ("/insights", "Insights")] %}
-    {% for href, label in items %}<a href="{{ href }}" class="{{ 'on' if path == href else '' }}">{{ label }}</a>{% endfor %}
+{{ ui.sprite() }}
+<a class="skip" href="#main">Skip to content</a>
+{% set nav = [
+  ("/", "Plan", "प्लान", "plan", ["/"]),
+  ("/buy", "Buy list", "खरीद", "cart", ["/buy"]),
+  ("/inventory", "Stock", "स्टॉक", "box", ["/inventory"]),
+  ("/insights", "Insights", "रिपोर्ट", "chart", ["/insights"]),
+] %}
+{% set setup = [("/menu", "Menu", "मेन्यू", "book"), ("/inbox", "Data", "डेटा", "inbox"), ("/sources", "Settings", "सेटिंग", "sliders")] %}
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <a class="brand" href="/"><span class="mark">{{ ui.icon('leaf') }}</span>AnnaLedger</a>
+    <div class="kitchen-name">{{ kitchen }}</div>
+    {% for href, label, hi, ic, paths in nav %}
+    <a class="nav" href="{{ href }}" {% if path in paths %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}{{ label }}<span class="hi" lang="hi">{{ hi }}</span></a>
+    {% endfor %}
     <div class="group">Setup</div>
-    {% set items2 = [("/menu", "Menu and recipes"), ("/inbox", "Data inbox"), ("/sources", "Sources and settings")] %}
-    {% for href, label in items2 %}<a href="{{ href }}" class="{{ 'on' if path == href else '' }}">{{ label }}</a>{% endfor %}
+    {% for href, label, hi, ic in setup %}
+    <a class="nav" href="{{ href }}" {% if path == href or (href == '/inbox' and path.startswith('/inbox')) %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}{{ label }}{% if href == '/inbox' and inbox_pending %}<span class="chip warn" style="margin-left:auto">{{ inbox_pending }}</span>{% else %}<span class="hi" lang="hi">{{ hi }}</span>{% endif %}</a>
+    {% endfor %}
+    <div class="foot">
+      <button class="btn ghost block" type="button" data-theme-toggle style="justify-content:flex-start;color:var(--ink-2)">
+        <span data-theme-icon="dark">{{ ui.icon('moon') }}</span><span data-theme-icon="light" hidden>{{ ui.icon('sun') }}</span>
+        <span data-theme-label>Dark mode</span></button>
+    </div>
   </nav>
-  <main>
-    {% if sample %}<div class="banner">Sample data: a synthetic Gurugram office cafe. Upload real sales, recipes, bills and stock in the <a href="/inbox">Data inbox</a>.</div>{% endif %}
-    {% if request.query_params.get('msg') %}<div class="flash">{{ request.query_params.get('msg') }}</div>{% endif %}
+
+  <main class="main" id="main" tabindex="-1">
+    <div class="topbar only-mobile">
+      <a class="brand" href="/"><span class="mark">{{ ui.icon('leaf') }}</span><span>AnnaLedger<span class="kitchen-name" style="display:block">{{ kitchen }}</span></span></a>
+      {% block topbar_action %}{% endblock %}
+    </div>
+    <div class="banner bad offline-banner" data-offline-banner role="status" hidden>{{ ui.icon('wifi-off') }}<div class="grow"><b>You're offline.</b> Showing the last saved copy. Changes will wait until you're back online.</div></div>
+    {% if sample and path in ('/', '/inbox') %}
+    <div class="banner warn" data-dismiss-key="sample-banner">{{ ui.icon('info') }}<div class="grow">You're looking at <b>sample data</b> for a made-up Gurugram office cafe. <a href="/inbox">Upload your own data</a> to see your kitchen.</div>
+      <button class="btn ghost icon-only sm" type="button" data-dismiss aria-label="Hide this message">{{ ui.icon('x', 'sm') }}</button></div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
+
+  <nav class="tabbar" aria-label="Main">
+    {% for href, label, hi, ic, paths in nav %}
+    <a href="{{ href }}" {% if path in paths %}aria-current="page"{% endif %}>{{ ui.icon(ic) }}<span>{{ label if label != 'Buy list' else 'Buy' }}</span><span class="hi" lang="hi">{{ hi }}</span></a>
+    {% endfor %}
+    <a href="/more" {% if path in ('/more', '/menu', '/inbox', '/sources') or path.startswith('/inbox') %}aria-current="page"{% endif %}>{{ ui.icon('grid') }}<span>More</span><span class="hi" lang="hi">और</span>{% if inbox_pending %}<span class="badge-dot" aria-label="{{ inbox_pending }} items need a look"></span>{% endif %}</a>
+  </nav>
 </div>
+
+<div class="toasts" aria-live="polite" aria-atomic="false" data-toasts>
+  {% if msg %}<div class="toast {{ msg_kind }}" role="status" data-toast>{{ ui.icon('alert' if msg_kind in ('bad','warn') else 'check') }}<span class="grow">{{ msg }}</span>
+    <button type="button" data-toast-close aria-label="Close">{{ ui.icon('x', 'sm') }}</button></div>{% endif %}
+</div>
+<template id="toast-tpl"><div class="toast" role="status" data-toast><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span class="grow"></span><button type="button" data-toast-close aria-label="Close"><svg class="icon sm" aria-hidden="true"><use href="#i-x"></use></svg></button></div></template>
+<div class="overlay" data-overlay-el hidden role="alertdialog" aria-live="assertive" aria-label="Working"><div class="box"><span class="spinner" aria-hidden="true"></span><b data-overlay-text>Working…</b><span class="muted small">This takes about 15 seconds. Keep this page open.</span></div></div>
+
+<script src="/static/app.js?v={{ v }}" defer></script>
+{% block scripts %}{% endblock %}
 </body>
 </html>

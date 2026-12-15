@@ -1,36 +1,161 @@
 {% extends "base.html" %}
 {% block title %}Insights{% endblock %}
+{% block head %}<script src="/static/chart.umd.js"></script><script src="/static/charts.js?v={{ v }}"></script>{% endblock %}
 {% block content %}
-<h1>Insights</h1>
-<p class="sub">Recommendations with their evidence, forecast accuracy by dish, dish trends and mandi price movements.</p>
-<div class="card tight">
-  <h2>Recommendations</h2>
-  <table><tr><th>Type</th><th>What to do</th><th>Evidence</th><th>Impact</th></tr>
-  {% for r in recs %}<tr><td><span class="pill {{ 'warn' if r.kind in ('Cheaper swap','Over-cooking','Reprice') else 'ok' if r.kind == 'Hero product' else '' }}">{{ r.kind }}</span></td>
-    <td><b>{{ r.action }}</b></td><td class="muted">{{ r.evidence }}</td><td>{{ r.impact }}</td></tr>
-  {% else %}<tr><td class="muted">Not enough data yet.</td></tr>{% endfor %}</table>
+<header class="page-head">
+  <div>
+    <h1>Insights <span class="hi" lang="hi">रिपोर्ट</span></h1>
+    <p class="lead">Money lost and saved, how close the forecast was, and what to change.</p>
+  </div>
+</header>
+
+{% set tabs = [("waste", "Waste", "trash"), ("accuracy", "Accuracy", "target"), ("ideas", "Ideas", "bulb"), ("prices", "Prices", "tag")] %}
+<nav class="segmented" aria-label="Insights sections">
+  {% for key, label, ic in tabs %}<a href="/insights?tab={{ key }}" {% if tab == key %}aria-current="page"{% endif %}>{{ ui.icon(ic, 'sm') }}{{ label }}</a>{% endfor %}
+</nav>
+
+{# ================================================================ WASTE #}
+{% if tab == "waste" %}
+<section class="summary" aria-label="Last 28 days">
+  <div class="stat"><span class="label">Saved on orders</span><span class="value" style="color:var(--primary)">{{ saved | inr }}</span><span class="note">bought less than usual, last 28 days</span></div>
+  <div class="stat"><span class="label">Unsold food</span><span class="value">{{ month.unsold | inr }}</span><span class="note">ingredient cost, last 28 days</span></div>
+  <div class="stat"><span class="label">Missing stock</span><span class="value">{{ month.inventory | inr }}</span><span class="note">spoilage, over-use, loss</span></div>
+  <div class="stat"><span class="label">In the bin</span><span class="value">{{ month.bin_kg | num }} kg</span><span class="note">{{ 'plate, kitchen and washing' if month.bin_kg else 'no smart bin connected' }}</span></div>
+</section>
+
+<div class="grid md-2 mt-4">
+  <section class="card" aria-labelledby="h-wday">
+    <div class="card-head"><div><h2 id="h-wday">Money wasted per day</h2><p>Last 28 days, in ₹ of ingredients</p></div></div>
+    <div class="legend"><span><i class="dot" style="background:var(--chart-3)"></i>Unsold food</span><span><i class="dot" style="background:var(--chart-2)"></i>Missing stock</span></div>
+    <div class="chart"><canvas id="w" role="img" aria-label="Stacked bars of unsold food and missing stock in rupees for each of the last 28 days"></canvas></div>
+  </section>
+  <section class="card" aria-labelledby="h-bin">
+    <div class="card-head"><div><h2 id="h-bin">Smart bin, kg per day</h2><p>Weighed by the bin as food is thrown</p></div></div>
+    {% if month.bin_kg %}
+    <div class="legend"><span><i class="dot" style="background:var(--chart-3)"></i>Plate</span><span><i class="dot" style="background:var(--chart-2)"></i>Kitchen</span><span><i class="dot" style="background:var(--chart-1)"></i>Washing</span></div>
+    <div class="chart"><canvas id="b" role="img" aria-label="Stacked bars of bin waste in kilograms by source for each of the last 28 days"></canvas></div>
+    {% else %}{{ ui.empty('camera', "No bin connected", "When the smart bin is set up, it sends each throw here automatically. The bin posts to /api/bin/events.") }}{% endif %}
+  </section>
 </div>
-<div class="grid g2" style="margin-top:14px">
-  <div class="card tight"><h2>Forecast error by dish, last 28 days</h2>
-    <p class="muted" style="padding:0 16px">Share of portions mis-planned. Backtest {{ bt.get('from','') }} to {{ bt.get('to','') }}: model {{ bt.wape_model | pct }}, same-weekday average {{ bt.wape_baseline | pct }}, kitchen {{ bt.wape_cafe | pct }}. Using: <b>{{ bt.chosen }}</b>.</p>
-    <table><tr><th>Dish</th><th class="n">Sold</th><th class="n">AnnaLedger</th><th class="n">Kitchen plan</th><th class="n">Bias</th></tr>
-    {% for r in per %}<tr><td>{{ r.dish }}</td><td class="n">{{ r.actual|num }}</td>
-      <td class="n"><span class="pill {{ 'ok' if r.wape <= 0.1 else 'warn' if r.wape <= 0.2 else 'bad' }}">{{ r.wape|pct }}</span></td>
-      <td class="n">{{ r.wape_cafe|pct }}</td><td class="n">{{ '%+.0f' % (r.bias*100) }}%</td></tr>{% endfor %}</table></div>
-  <div class="card tight"><h2>Dish trends, weekly portions</h2>
-    <table><tr><th>Dish</th><th>Last 8 weeks</th><th class="n">Change, 4 weeks</th></tr>
-    {% for t in trend %}{% set mx = t.vals|max %}<tr><td>{{ t.dish }}</td>
-      <td><svg width="120" height="22" role="img" aria-label="weekly sales">{% for v in t.vals %}<rect x="{{ loop.index0 * 14 }}" y="{{ 22 - (v / mx * 20 if mx else 0) }}" width="10" height="{{ v / mx * 20 if mx else 0 }}" rx="2" fill="#257de0"><title>{{ v|num }}</title></rect>{% endfor %}</svg></td>
-      <td class="n">{{ ('%+.0f%%' % (t.change*100)) if t.change is not none else '–' }}</td></tr>{% endfor %}</table>
-    <p class="muted" style="padding:0 16px 12px">The last bar is the current, partial week.</p></div>
+
+{% if rep %}
+<div class="grid md-2 mt-4">
+  <section class="card flush" aria-labelledby="h-topd">
+    <div class="card-head"><div><h2 id="h-topd">Most wasted dishes</h2><p>{{ day | dmy }}</p></div></div>
+    {% if rep.top_dishes %}
+    <table class="table-stack"><thead><tr><th scope="col">Dish</th><th class="n" scope="col">Unsold</th><th class="n" scope="col">Plate waste</th><th class="n" scope="col">Cost</th></tr></thead><tbody>
+    {% for r in rep.top_dishes %}<tr><td class="lead" data-label="Dish">{{ r.dish }}</td><td class="n" data-label="Unsold">{{ r.unsold_portions|num }} portions</td>
+      <td class="n" data-label="Plate waste">{{ r.plate_kg|num(1) }} kg</td><td class="n" data-label="Cost"><b>{{ r.value|inr }}</b></td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}{{ ui.empty('check', "Nothing wasted", "No unsold food or plate waste was recorded that day.") }}{% endif %}
+  </section>
+  <section class="card flush" aria-labelledby="h-topi">
+    <div class="card-head"><div><h2 id="h-topi">Stock that went missing</h2><p>{{ day | dmy }}</p></div></div>
+    {% if rep.top_ingredients %}
+    <table class="table-stack"><thead><tr><th scope="col">Ingredient</th><th class="n" scope="col">Quantity</th><th class="n" scope="col">Cost</th></tr></thead><tbody>
+    {% for r in rep.top_ingredients %}<tr><td class="lead" data-label="Ingredient">{{ r.ingredient }}</td><td class="n" data-label="Quantity">{{ r.qty | qty(r.unit) }}</td><td class="n" data-label="Cost"><b>{{ r.value|inr }}</b></td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}{{ ui.empty('box', "No stock count that day", "Count stock at night to see what went missing.", "/inventory", "Count stock") }}{% endif %}
+  </section>
 </div>
-<div class="grid g2" style="margin-top:14px">
-  <div class="card tight"><h2>Mandi prices</h2>
-    <table><tr><th>Ingredient</th><th class="n">Modal ₹/kg</th><th>As of</th><th class="n">vs 4 weeks</th></tr>
-    {% for m in mandi %}<tr><td>{{ m.name }}</td><td class="n">{{ m.price|num(1) if m.price else '–' }}</td><td>{{ m.date | dmy if m.date else '–' }}</td>
-      <td class="n">{% if m.change is not none %}<span class="pill {{ 'bad' if m.change >= 0.25 else 'warn' if m.change >= 0.1 else 'ok' if m.change <= -0.1 else '' }}">{{ '%+.0f' % (m.change*100) }}%</span>{% else %}–{% endif %}</td></tr>{% endfor %}</table></div>
-  <div class="card stat"><div class="label">Bin dish recognition</div>
-    <div class="value">{{ bin_acc.share | pct if bin_acc.share is not none else '–' }}</div>
-    <div class="note">{{ bin_acc.correct }} of {{ bin_acc.reviewed }} reviewed labels correct (pilot target: 9 in 10). Review labels in the <a href="/inbox">Data inbox</a>.</div></div>
-</div>
+{% endif %}
+
+<section class="card flush mt-4" aria-labelledby="h-clips">
+  <div class="card-head"><div><h2 id="h-clips">Latest from the bin</h2><p>Each throw, with what the camera saw</p></div></div>
+  {% if clips %}
+  <table class="table-stack"><thead><tr><th scope="col">Time</th><th scope="col">Dish seen</th><th scope="col">Source</th><th class="n" scope="col">Sure</th><th class="n" scope="col">Weight</th><th scope="col"><span class="sr-only">Clip</span></th></tr></thead><tbody>
+  {% for e in clips %}<tr><td class="lead" data-label="Time">{{ e.ts.strftime('%d %b, %I:%M %p') }}<span class="sub">{{ e.bin_id }}</span></td>
+    <td data-label="Dish seen">{{ e.dish_guess or 'Not recognised' }}</td>
+    <td data-label="Source">{{ e.source|capitalize }}</td>
+    <td class="n" data-label="Sure">{{ e.confidence | pct if e.confidence is not none else '–' }}</td>
+    <td class="n" data-label="Weight"><b>{{ e.grams|num }} g</b></td>
+    <td data-label="Clip">{% for m in e.media %}<a href="{{ m }}" target="_blank" rel="noopener">View clip</a>{% endfor %}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}{{ ui.empty('camera', "No bin events yet", "Throws from the smart bin will appear here as they happen.") }}{% endif %}
+</section>
+
+{# ================================================================ ACCURACY #}
+{% elif tab == "accuracy" %}
+<section class="summary" aria-label="Forecast accuracy">
+  <div class="stat"><span class="label">AnnaLedger error</span><span class="value" style="color:var(--primary)">{{ bt.wape_model | pct }}</span><span class="note">of portions mis-planned, tested on the last 4 weeks</span></div>
+  <div class="stat"><span class="label">Kitchen's own plan</span><span class="value">{{ bt.wape_cafe | pct }}</span><span class="note">same days, what the kitchen cooked</span></div>
+  <div class="stat"><span class="label">Yesterday on target</span><span class="value">{% if acc and acc.dishes %}{{ acc.within10 }} of {{ acc.dishes }}{% else %}–{% endif %}</span><span class="note">dishes within 10%{% if yday %}, {{ yday | dmy }}{% endif %}</span></div>
+  <div class="stat"><span class="label">Bin recognition</span><span class="value">{{ bin_acc.share | pct if bin_acc.share is not none else '–' }}</span><span class="note">{{ bin_acc.correct }} of {{ bin_acc.reviewed }} labels right · target 90%</span></div>
+</section>
+
+<section class="card mt-4" aria-labelledby="h-acc">
+  <div class="card-head"><div><h2 id="h-acc">Error per day, lower is better</h2><p>Share of portions over- or under-planned. Each night AnnaLedger tests its model ({{ bt.wape_model | pct }}) against a same-weekday average ({{ bt.wape_baseline | pct }}) and uses whichever did better.</p></div></div>
+  <div class="legend"><span><i style="background:var(--chart-1)"></i>AnnaLedger</span><span><i style="background:var(--chart-2)"></i>Kitchen's own plan</span></div>
+  <div class="chart tall"><canvas id="acc" role="img" aria-label="Daily forecast error for AnnaLedger and for the kitchen's own plan over the last 4 weeks. Per-dish table below."></canvas></div>
+</section>
+
+<section class="card flush mt-4" aria-labelledby="h-perdish">
+  <div class="card-head"><div><h2 id="h-perdish">By dish, last 28 days</h2><p>Worst first. Bias shows if we plan too much (+) or too little (−).</p></div></div>
+  {% if per %}
+  <table class="table-stack"><thead><tr><th scope="col">Dish</th><th class="n" scope="col">Sold</th><th class="n" scope="col">AnnaLedger error</th><th class="n" scope="col">Kitchen error</th><th class="n" scope="col">Bias</th></tr></thead><tbody>
+  {% for r in per %}<tr>
+    <td class="lead" data-label="Dish">{{ r.dish }}</td>
+    <td class="n" data-label="Sold">{{ r.actual|num }}</td>
+    <td data-label="AnnaLedger error"><div class="row" style="flex-wrap:nowrap;justify-content:flex-end"><div class="meter {{ 'bad' if r.wape > 0.2 else 'warn' if r.wape > 0.1 else '' }}" style="width:90px"><span style="width:{{ [r.wape * 250, 100]|min }}%"></span></div><b class="num" style="width:3.5ch;text-align:right">{{ r.wape|pct }}</b></div></td>
+    <td class="n" data-label="Kitchen error">{{ r.wape_cafe|pct }}</td>
+    <td class="n" data-label="Bias">{{ r.bias|spct }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}{{ ui.empty('target', "Not enough history yet", "After a few days of sales, accuracy for each dish shows here.") }}{% endif %}
+</section>
+
+{# ================================================================ IDEAS #}
+{% elif tab == "ideas" %}
+<section aria-labelledby="h-recs">
+  <div class="section-head"><h2 id="h-recs">What to change</h2><span class="count">{{ recs|length }} ideas, biggest first</span></div>
+  {% if recs %}
+  <div class="grid md-2">
+  {% for r in recs %}
+    <article class="card idea">
+      <div><span class="chip {{ 'warn' if r.kind in ('Cheaper swap','Over-cooking','Reprice') else 'ok' if r.kind in ('Hero product', 'Stock up') else '' }}">{{ r.kind }}</span></div>
+      <p class="what">{{ r.action }}</p>
+      <p class="evidence">{{ r.evidence }}</p>
+      {% if r.impact %}<p class="small"><b>Impact:</b> {{ r.impact }}</p>{% endif %}
+    </article>
+  {% endfor %}
+  </div>
+  {% else %}<div class="card">{{ ui.empty('bulb', "No ideas yet", "Ideas need about two weeks of sales, waste and prices. Check back soon.") }}</div>{% endif %}
+</section>
+
+<section class="card flush mt-5" aria-labelledby="h-trend">
+  <div class="card-head"><div><h2 id="h-trend">Dish trends</h2><p>Portions sold each week for the last 8 weeks. The last bar is this week so far.</p></div></div>
+  {% if trend %}
+  <table class="table-stack"><thead><tr><th scope="col">Dish</th><th scope="col">Weekly sales</th><th class="n" scope="col">Change, 4 weeks</th></tr></thead><tbody>
+  {% for t in trend %}<tr><td class="lead" data-label="Dish">{{ t.dish }}</td>
+    <td data-label="Weekly sales"><div class="spark" role="img" aria-label="Weekly portions: {{ t.vals|map('int')|join(', ') }}">{% for v in t.vals %}<span style="height:{{ (v / t.max * 100)|round(1) }}%" title="{{ v|num }}"></span>{% endfor %}</div></td>
+    <td class="n" data-label="Change, 4 weeks">{{ ui.delta(t.change, 'neutral') }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}{{ ui.empty('chart', "No sales yet", "Upload sales to see which dishes are rising or falling.", "/inbox", "Upload sales") }}{% endif %}
+</section>
+
+{# ================================================================ PRICES #}
+{% else %}
+<section class="card flush" aria-labelledby="h-mandi">
+  <div class="card-head"><div><h2 id="h-mandi">Mandi prices</h2><p>Wholesale modal price, latest 3 days vs the 4 weeks before. Biggest rises first.</p></div>
+    <a class="btn sm" href="/sources">{{ ui.icon('refresh', 'sm') }}Sources</a></div>
+  {% if mandi %}
+  <table class="table-stack"><thead><tr><th scope="col">Ingredient</th><th class="n" scope="col">₹ per kg</th><th scope="col">As of</th><th class="n" scope="col">vs 4 weeks</th></tr></thead><tbody>
+  {% for m in mandi %}<tr><td class="lead" data-label="Ingredient">{{ m.name }}<span class="sub">{{ m.commodity }}</span></td>
+    <td class="n" data-label="₹ per kg"><b>{{ '₹' ~ (m.price|num(1)) if m.price else '–' }}</b></td>
+    <td data-label="As of">{{ m.date | dmy if m.date else '–' }}</td>
+    <td class="n" data-label="vs 4 weeks">{% if m.change is not none and m.change >= 0.25 %}<span class="chip bad">{{ ui.icon('alert') }}{{ m.change|spct }}</span>{% else %}{{ ui.delta(m.change, 'down') }}{% endif %}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}{{ ui.empty('tag', "No prices yet", "Link ingredients to mandi commodities on the Menu screen and prices will be fetched every evening.", "/menu", "Open menu") }}{% endif %}
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if tab == "waste" %}
+<script>(function () { const c = {{ chart | safe }};
+  drawChart(document.getElementById("w"), "bar", c.labels, [{label: "Unsold food", data: c.unsold, color: 2}, {label: "Missing stock", data: c.inventory, color: 1}], "₹", true);
+  drawChart(document.getElementById("b"), "bar", c.labels, [{label: "Plate", data: c.plate, color: 2}, {label: "Kitchen", data: c.kitchen, color: 1}, {label: "Washing", data: c.washing, color: 0}], "kg", true); })();</script>
+{% elif tab == "accuracy" %}
+<script>(function () { const c = {{ chart | safe }};
+  drawChart(document.getElementById("acc"), "line", c.labels, [{label: "AnnaLedger", data: c.ours, color: 0}, {label: "Kitchen's own plan", data: c.cafe, color: 1}], "%"); })();</script>
+{% endif %}
 {% endblock %}

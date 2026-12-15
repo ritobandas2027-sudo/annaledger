@@ -11,6 +11,7 @@ import logging
 import os
 
 import pandas as pd
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 
@@ -22,9 +23,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import bills, collectors, config, ingest, whatsapp
+from . import bills, collectors, config, ingest, ui, whatsapp
 from .collectors.holidays import WEEKDAY_HEADCOUNT
-from .db import get_db, init_db, session_scope
+from .db import SessionLocal, get_db, init_db, session_scope
 from .engine import accuracy, data, forecast, ledger, recommend
 from .engine import plan as plan_engine
 from .engine import waste as waste_engine
@@ -61,26 +62,38 @@ async def lifespan(app: FastAPI):
         scheduler.start()
     yield
 
-
 app = FastAPI(title="AnnaLedger", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 templates = Jinja2Templates(directory=os.path.join(HERE, "templates"))
 templates.env.filters["inr"] = inr
-templates.env.filters["num"] = lambda x, d=0: "–" if x is None else f"{x:,.{d}f}"
+templates.env.filters["num"] = lambda x, d=0: ui.group_in(x, d)
 templates.env.filters["pct"] = lambda x, d=0: "–" if x is None else f"{x * 100:.{d}f}%"
+templates.env.filters["spct"] = lambda x, d=0: "–" if x is None else ("0%" if round(x * 100, d) == 0 else f"{x * 100:+.{d}f}%".replace("-", "−"))
 templates.env.filters["dmy"] = lambda d: d.strftime("%a %d %b") if d else ""
+templates.env.filters["qty"] = ui.qty
+templates.env.globals["SLOT_LABELS"] = ui.SLOT_LABELS
+STATIC_VERSION = "2"
 
 
-def render(request: Request, name: str, db: Session, **ctx):
+def render(request: Request, name: str, db: Session, status_code: int = 200, **ctx):
+    pending = db.scalar(select(func.count()).select_from(Purchase).where(Purchase.status == "pending")) or 0
     ctx.update(request=request, kitchen=get_setting(db, "kitchen_name"), today=today_ist(),
-               sample=get_setting(db, "sample_data") == "1", path=request.url.path,
-               open_alerts=db.scalar(select(func.count()).select_from(Alert).where(Alert.resolved.is_(False))))
-    return templates.TemplateResponse(request, name, ctx)
+               sample=get_setting(db, "sample_data") == "1", path=request.url.path, v=STATIC_VERSION,
+               open_alerts=db.scalar(select(func.count()).select_from(Alert).where(Alert.resolved.is_(False))),
+               inbox_pending=pending, msg=request.query_params.get("msg", ""), msg_kind=request.query_params.get("kind", "ok"))
+    return templates.TemplateResponse(request, name, ctx, status_code=status_code)
 
 
-def back(url: str, msg: str = ""):
+def back(url: str, msg: str = "", kind: str = "ok"):
     sep = "&" if "?" in url else "?"
-    return RedirectResponse(url + (f"{sep}msg={msg}" if msg else ""), status_code=303)
+    q = ""
+    if msg:
+        q = f"{sep}msg={quote(msg, safe=',/:()')}" + (f"&kind={kind}" if kind != "ok" else "")
+    return RedirectResponse(url + q, status_code=303)
+
+
+def wants_json(request: Request) -> bool:
+    return "application/json" in request.headers.get("accept", "")
 
 
 def run_date() -> date:
@@ -95,43 +108,69 @@ def current_plan(db: Session, target: date | None = None) -> Plan | None:
         select(Plan).order_by(Plan.target_date.desc())).first()
 
 
-# ------------------------------------------------------------------ Today
+def parse_day(d: str | None) -> date | None:
+    try:
+        return date.fromisoformat(d) if d else None
+    except ValueError:
+        return None
+
+
+def plan_totals(plan: Plan | None) -> dict:
+    if plan is None:
+        return dict(portions=0, buy_total=0.0, buy_items=0, edited=0, status="none")
+    buys = [b for b in plan.buy_lines if b.to_buy > 0]
+    return dict(portions=sum(l.final for l in plan.lines), buy_total=sum(b.cost for b in buys), buy_items=len(buys),
+                edited=sum(1 for l in plan.lines if l.edited), status=plan.status)
+
+
+# ------------------------------------------------------------------ Plan (home)
 @app.get("/", response_class=HTMLResponse)
-def today_page(request: Request, db: Session = Depends(get_db)):
-    plan = current_plan(db)
+def home(request: Request, d: str | None = None, db: Session = Depends(get_db)):
+    plan = current_plan(db, parse_day(d))
+    plans = db.scalars(select(Plan).order_by(Plan.target_date.desc()).limit(14)).all()
     yday = data.last_trading_day(db, today_ist())
     w = waste_engine.report(db, yday) if yday else None
     acc = accuracy.day_summary(db, yday) if yday else None
-    acc_series = accuracy.series(db, today_ist() - timedelta(days=28), today_ist())
-    bt = forecast.latest_backtest(db)
-    alerts = db.scalars(select(Alert).where(Alert.resolved.is_(False)).order_by(Alert.created_at.desc()).limit(8)).all()
+    alerts = db.scalars(select(Alert).where(Alert.resolved.is_(False)).order_by(Alert.created_at.desc()).limit(5)).all()
     msg = db.scalars(select(Outbox).where(Outbox.direction == "out").order_by(Outbox.created_at.desc()).limit(1)).first()
-    preview = whatsapp.render_plan_message(db, plan) if plan else ""
-    buy_total = sum(b.cost for b in plan.buy_lines if b.to_buy > 0) if plan else 0
-    portions = sum(l.final for l in plan.lines) if plan else 0
     cal = db.get(CalendarDay, plan.target_date) if plan else None
     wx = db.get(Weather, plan.target_date) if plan else None
-    chart = dict(labels=[d.strftime("%d %b") for d in acc_series.date] if not acc_series.empty else [],
-                 ours=[round(x * 100, 1) for x in acc_series.wape] if not acc_series.empty else [],
-                 cafe=[round(x * 100, 1) for x in acc_series.wape_cafe] if not acc_series.empty else [])
-    return render(request, "today.html", db, plan=plan, waste=w, yday=yday, acc=acc, bt=bt, alerts=alerts,
-                  last_msg=msg, preview=preview, buy_total=buy_total, portions=portions, cal=cal, wx=wx,
-                  chart=json.dumps(chart), season=season_for(plan.target_date) if plan else "")
+    week = []
+    if plan:
+        run = db.scalar(select(func.max(Forecast.run_date)))
+        rows = db.execute(select(Forecast.target_date, func.sum(Forecast.predicted)).where(Forecast.run_date == run)
+                          .group_by(Forecast.target_date).order_by(Forecast.target_date)).all()
+        week = [dict(d=r[0], total=r[1]) for r in rows]
+    return render(request, "plan.html", db, plan=plan, plans=plans, cards=ui.plan_cards(db, plan) if plan else {},
+                  totals=plan_totals(plan), waste=w, yday=yday, acc=acc, alerts=alerts, last_msg=msg,
+                  preview=whatsapp.render_plan_message(db, plan) if plan else "", cal=cal, wx=wx, week=week,
+                  season=season_for(plan.target_date) if plan else "", approver=get_setting(db, "approver_role"),
+                  day_label=ui.day_label(plan.target_date, today_ist()) if plan else "",
+                  just_approved=request.query_params.get("approved") == "1",
+                  send_time=get_setting(db, "whatsapp_send_time"))
+
+
+@app.get("/plan")
+def plan_page(d: str | None = None):
+    return RedirectResponse("/" + (f"?d={quote(d)}" if d else ""), status_code=307)
 
 
 @app.post("/run")
 def run_now(refresh: str = Form("0"), db: Session = Depends(get_db)):
     res = nightly_run(db, refresh_sources=refresh == "1", send=False)
-    return back("/", f"Plan rebuilt for {res['target_date']}")
+    return back("/", f"Plan rebuilt for {res['target_date']:%a %d %b}" if isinstance(res.get("target_date"), date)
+                else f"Plan rebuilt for {res['target_date']}")
 
 
 @app.post("/send")
 def send_now(db: Session = Depends(get_db)):
     plan = current_plan(db)
     if plan is None:
-        return back("/", "No plan yet")
+        return back("/", "There's no plan to send yet", "bad")
     m = whatsapp.send(db, whatsapp.render_plan_message(db, plan), plan)
-    return back("/", f"Message {m.status}" + ("" if m.to else " (no manager phone set, logged only)"))
+    if m.to:
+        return back("/", f"WhatsApp message {m.status}")
+    return back("/", "Saved, not sent: add the manager's WhatsApp number in Settings", "warn")
 
 
 @app.post("/alerts/{alert_id}/resolve")
@@ -140,32 +179,26 @@ def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
     if a:
         a.resolved = True
         db.commit()
-    return back("/")
-
-
-# ------------------------------------------------------------------ Plan
-@app.get("/plan", response_class=HTMLResponse)
-def plan_page(request: Request, d: str | None = None, db: Session = Depends(get_db)):
-    plan = current_plan(db, date.fromisoformat(d) if d else None)
-    plans = db.scalars(select(Plan).order_by(Plan.target_date.desc()).limit(10)).all()
-    week = []
-    if plan:
-        run = db.scalar(select(func.max(Forecast.run_date)))
-        rows = db.execute(select(Forecast.target_date, func.sum(Forecast.predicted)).where(Forecast.run_date == run)
-                          .group_by(Forecast.target_date).order_by(Forecast.target_date)).all()
-        week = [dict(d=r[0], total=r[1]) for r in rows]
-    by_slot = {s: sorted([l for l in plan.lines if l.slot == s], key=lambda x: -x.final) for s in SLOTS} if plan else {}
-    return render(request, "plan.html", db, plan=plan, plans=plans, by_slot=by_slot, week=week,
-                  approver=get_setting(db, "approver_role"))
+    return back("/", "Alert cleared")
 
 
 @app.post("/plan/{plan_id}/line/{line_id}")
-def plan_edit(plan_id: int, line_id: int, final: int = Form(...), db: Session = Depends(get_db)):
+def plan_edit(request: Request, plan_id: int, line_id: int, final: int = Form(...), db: Session = Depends(get_db)):
     plan = db.get(Plan, plan_id)
     if plan is None:
         raise HTTPException(404)
-    plan_engine.edit_line(db, plan, line_id, final, run_date())
-    return back(f"/plan?d={plan.target_date}")
+    try:
+        plan_engine.edit_line(db, plan, line_id, final, run_date())
+    except ValueError:
+        raise HTTPException(404, "That dish is no longer in the plan")
+    if wants_json(request):
+        line = next(l for l in plan.lines if l.id == line_id)
+        t = plan_totals(plan)
+        return JSONResponse(dict(final=line.final, suggested=line.suggested, edited=line.edited, cooked_kg=line.cooked_kg,
+                                 batches=line.batches, portions=t["portions"], portions_fmt=ui.group_in(t["portions"]),
+                                 buy_total=t["buy_total"], buy_total_fmt=inr(t["buy_total"]), buy_items=t["buy_items"],
+                                 edited_count=t["edited"], status=plan.status))
+    return back(f"/?d={plan.target_date}")
 
 
 @app.post("/plan/{plan_id}/approve")
@@ -174,32 +207,39 @@ def plan_approve(plan_id: int, who: str = Form(""), db: Session = Depends(get_db
     if plan is None:
         raise HTTPException(404)
     plan_engine.approve(db, plan, who or get_setting(db, "approver_role"))
-    return back(f"/plan?d={plan.target_date}", "Plan approved")
+    return RedirectResponse(f"/?d={plan.target_date}&approved=1", status_code=303)
 
 
 @app.post("/plan/{plan_id}/reset")
 def plan_reset(plan_id: int, db: Session = Depends(get_db)):
     plan = db.get(Plan, plan_id)
+    if plan is None:
+        raise HTTPException(404)
     for l in plan.lines:
         l.final, l.edited = l.suggested, False
     plan.status = "draft"
     db.flush()
     plan_engine.build_buy_list(db, plan, run_date())
     db.commit()
-    return back(f"/plan?d={plan.target_date}", "Edits cleared")
+    return back(f"/?d={plan.target_date}", "Changes cleared: back to the suggested plan")
 
 
 # ------------------------------------------------------------------ Buy list
 @app.get("/buy", response_class=HTMLResponse)
 def buy_page(request: Request, d: str | None = None, db: Session = Depends(get_db)):
-    plan = current_plan(db, date.fromisoformat(d) if d else None)
-    lines = sorted(plan.buy_lines, key=lambda b: (b.to_buy <= 0, -b.cost)) if plan else []
-    savings = 0.0
-    for b in lines:
-        if b.naive_buy > b.to_buy:
-            savings += (b.naive_buy - b.to_buy) * b.unit_price
-    return render(request, "buy.html", db, plan=plan, lines=lines, total=sum(b.cost for b in lines), savings=savings,
-                  share=buy_text(plan) if plan else "")
+    plan = current_plan(db, parse_day(d))
+    groups, skipped, savings, share = [], [], 0.0, ""
+    if plan:
+        groups, skipped = ui.buy_groups(db, plan)
+        for b in plan.buy_lines:
+            if b.naive_buy > b.to_buy:
+                savings += (b.naive_buy - b.to_buy) * b.unit_price
+        share = ui.buy_message(get_setting(db, "kitchen_name"), plan, groups)
+    lines = [x["b"] for g in groups for x in g["items"]]
+    up = [x for g in groups for x in g["items"] if x["change"] is not None and x["change"] >= 0.05]
+    return render(request, "buy.html", db, plan=plan, groups=groups, skipped=skipped, total=sum(b.cost for b in lines),
+                  savings=savings, share=share, items=len(lines), stale=sum(1 for b in lines if b.price_stale), up=up,
+                  day_label=ui.day_label(plan.target_date, today_ist()) if plan else "")
 
 
 def buy_text(plan: Plan) -> str:
@@ -226,7 +266,7 @@ def buy_txt(db: Session = Depends(get_db)):
     return buy_text(plan) if plan else "No plan yet"
 
 
-# ------------------------------------------------------------------ Inventory
+# ------------------------------------------------------------------ Stock
 @app.get("/inventory", response_class=HTMLResponse)
 def inventory_page(request: Request, db: Session = Depends(get_db)):
     end = today_ist() - timedelta(days=1)
@@ -248,8 +288,15 @@ def inventory_page(request: Request, db: Session = Depends(get_db)):
     daily = led.groupby("date").gap_value.sum().reset_index() if not led.empty else None
     chart = dict(labels=[d.strftime("%d %b") for d in daily.date] if daily is not None else [],
                  values=[round(max(0, v or 0)) for v in daily.gap_value] if daily is not None else [])
+    stock_now = {r["ing"].id: r for r in rows}
+    groups = {}
+    for i in sorted(ings.values(), key=lambda i: (i.category, i.name)):
+        groups.setdefault(ui.CATEGORY_NAMES.get(i.category, i.category.title()), []).append(i)
+    counted_today = db.scalar(select(func.count()).select_from(StockCount).where(StockCount.date == today_ist(),
+                                                                                StockCount.source == "count")) or 0
     return render(request, "inventory.html", db, rows=rows, start=start, end=end, chart=json.dumps(chart),
-                  ingredients=sorted(ings.values(), key=lambda i: (i.category, i.name)))
+                  groups=groups, stock_now=stock_now, total_lost=sum(r["gap_value"] for r in rows),
+                  counted_today=counted_today, n_ings=len(ings))
 
 
 @app.post("/inventory/count")
@@ -267,57 +314,85 @@ async def inventory_count(request: Request, db: Session = Depends(get_db)):
                 row.qty, row.source = float(v), "count"
             n += 1
     db.commit()
+    if n == 0:
+        return back("/inventory", "Nothing saved: type at least one count", "warn")
     return back("/inventory", f"Saved {n} counts for {d:%d %b}")
 
 
-# ------------------------------------------------------------------ Waste
-@app.get("/waste", response_class=HTMLResponse)
-def waste_page(request: Request, d: str | None = None, db: Session = Depends(get_db)):
-    day = date.fromisoformat(d) if d else data.last_trading_day(db, today_ist())
-    rep = waste_engine.report(db, day) if day else None
-    end = today_ist() - timedelta(days=1)
-    ser = waste_engine.daily_series(db, end - timedelta(days=27), end)
-    chart = dict(labels=[x.strftime("%d %b") for x in ser.date], unsold=[round(v) for v in ser.unsold_value],
-                 inventory=[round(v) for v in ser.inventory_value],
-                 plate=[round(v, 1) for v in ser.bin_plate_kg], kitchen=[round(v, 1) for v in ser.bin_kitchen_kg],
-                 washing=[round(v, 1) for v in ser.bin_washing_kg])
-    month = dict(unsold=ser.unsold_value.sum(), inventory=ser.inventory_value.sum(),
-                 bin_kg=(ser.bin_plate_kg + ser.bin_kitchen_kg + ser.bin_washing_kg).sum())
-    clips = db.scalars(select(BinEvent).order_by(BinEvent.ts.desc()).limit(12)).all()
-    return render(request, "waste.html", db, rep=rep, day=day, chart=json.dumps(chart), month=month, clips=clips)
+# ------------------------------------------------------------------ Insights (with waste)
+@app.get("/waste")
+def waste_page(d: str | None = None):
+    return RedirectResponse("/insights?tab=waste" + (f"&d={quote(d)}" if d else ""), status_code=307)
 
 
-# ------------------------------------------------------------------ Insights
 @app.get("/insights", response_class=HTMLResponse)
-def insights_page(request: Request, db: Session = Depends(get_db)):
+def insights_page(request: Request, tab: str = "waste", d: str | None = None, db: Session = Depends(get_db)):
     t = today_ist()
-    recs = recommend.recommendations(db, t)
-    per = accuracy.per_dish(db, t - timedelta(days=28), t)
-    bt = forecast.latest_backtest(db)
-    names = data.dishes(db)
-    for r in bt.get("per_key", []):
-        r["dish"] = names[r["dish_id"]].name if r["dish_id"] in names else r["dish_id"]
-    s = data.sales(db, t - timedelta(days=56), t)
-    trend = []
-    if not s.empty:
-        s["week"] = s.date.apply(lambda x: x - timedelta(days=x.weekday()))
-        wk = s.groupby(["dish_id", "week"]).qty.sum().unstack(fill_value=0)
-        weeks = sorted(wk.columns)
-        for dish_id, row in wk.iterrows():
-            vals = [row[w] for w in weeks]
-            ch = (vals[-2] / vals[-6] - 1) if len(vals) >= 6 and vals[-6] else None
-            trend.append(dict(dish=names[dish_id].name, vals=vals, change=ch))
-        trend.sort(key=lambda r: -(r["change"] or 0))
-    mandi = []
-    for ing in db.scalars(select(Ingredient).where(Ingredient.mandi_commodity.is_not(None)).order_by(Ingredient.name)):
+    tab = tab if tab in ("waste", "accuracy", "ideas", "prices") else "waste"
+    ctx = dict(tab=tab)
+    if tab == "waste":
+        day = parse_day(d) or data.last_trading_day(db, t)
+        end = t - timedelta(days=1)
+        ser = waste_engine.daily_series(db, end - timedelta(days=27), end)
+        ctx.update(rep=waste_engine.report(db, day) if day else None, day=day,
+                   chart=json.dumps(dict(labels=[x.strftime("%d %b") for x in ser.date],
+                                         unsold=[round(v) for v in ser.unsold_value],
+                                         inventory=[round(v) for v in ser.inventory_value],
+                                         plate=[round(v, 1) for v in ser.bin_plate_kg], kitchen=[round(v, 1) for v in ser.bin_kitchen_kg],
+                                         washing=[round(v, 1) for v in ser.bin_washing_kg])),
+                   month=dict(unsold=ser.unsold_value.sum(), inventory=ser.inventory_value.sum(),
+                              bin_kg=(ser.bin_plate_kg + ser.bin_kitchen_kg + ser.bin_washing_kg).sum()),
+                   clips=db.scalars(select(BinEvent).order_by(BinEvent.ts.desc()).limit(8)).all())
+        plans = db.scalars(select(Plan).where(Plan.target_date >= end - timedelta(days=27))).all()
+        saved = 0.0
+        for p in plans:
+            for b in p.buy_lines:
+                if b.naive_buy > b.to_buy:
+                    saved += (b.naive_buy - b.to_buy) * b.unit_price
+        ctx["saved"] = saved
+    elif tab == "accuracy":
+        acc_series = accuracy.series(db, t - timedelta(days=28), t)
+        bt = forecast.latest_backtest(db)
+        yday = data.last_trading_day(db, t)
+        ctx.update(per=accuracy.per_dish(db, t - timedelta(days=28), t), bt=bt,
+                   acc=accuracy.day_summary(db, yday) if yday else None, yday=yday,
+                   chart=json.dumps(dict(labels=[x.strftime("%d %b") for x in acc_series.date] if not acc_series.empty else [],
+                                         ours=[round(x * 100, 1) for x in acc_series.wape] if not acc_series.empty else [],
+                                         cafe=[round(x * 100, 1) if x == x else None for x in acc_series.wape_cafe] if not acc_series.empty else [])),
+                   bin_acc=accuracy.bin_recognition(db))
+    elif tab == "ideas":
+        ctx["recs"] = recommend.recommendations(db, t)
+        names = data.dishes(db)
+        s = data.sales(db, t - timedelta(days=56), t)
+        trend = []
+        if not s.empty:
+            s["week"] = s.date.apply(lambda x: x - timedelta(days=x.weekday()))
+            wk = s.groupby(["dish_id", "week"]).qty.sum().unstack(fill_value=0)
+            weeks = sorted(wk.columns)
+            for dish_id, row in wk.iterrows():
+                vals = [row[w] for w in weeks]
+                ch = (vals[-2] / vals[-6] - 1) if len(vals) >= 6 and vals[-6] else None
+                trend.append(dict(dish=names[dish_id].name, vals=vals, change=ch, max=max(vals) or 1))
+            trend.sort(key=lambda r: -(r["change"] or 0))
+        ctx["trend"] = trend
+    else:
         from .collectors.mandi import latest_price, price_change
 
-        p, pd_ = latest_price(db, ing.mandi_commodity)
-        mandi.append(dict(name=ing.name, commodity=ing.mandi_commodity, price=p, date=pd_,
-                          change=price_change(db, ing.mandi_commodity)))
-    mandi.sort(key=lambda r: -(r["change"] or 0))
-    bin_acc = accuracy.bin_recognition(db)
-    return render(request, "insights.html", db, recs=recs, per=per, bt=bt, trend=trend, mandi=mandi, bin_acc=bin_acc)
+        mandi = []
+        for ing in db.scalars(select(Ingredient).where(Ingredient.mandi_commodity.is_not(None)).order_by(Ingredient.name)):
+            p, pd_ = latest_price(db, ing.mandi_commodity)
+            mandi.append(dict(name=ing.name, commodity=ing.mandi_commodity, price=p, date=pd_,
+                              change=price_change(db, ing.mandi_commodity)))
+        mandi.sort(key=lambda r: -(r["change"] or 0))
+        ctx["mandi"] = mandi
+    return render(request, "insights.html", db, **ctx)
+
+
+# ------------------------------------------------------------------ More (phone)
+@app.get("/more", response_class=HTMLResponse)
+def more_page(request: Request, db: Session = Depends(get_db)):
+    return render(request, "more.html", db)
+
 
 
 # ------------------------------------------------------------------ Menu and recipes
@@ -387,6 +462,11 @@ def menu_ingredient(ing_id: int, price: float = Form(...), pack_size: float = Fo
 
 
 # ------------------------------------------------------------------ Data inbox
+KIND_HINTS = {"sales": "Portions sold per dish", "production": "Portions cooked per dish", "menu": "Dishes, slots, prices",
+              "ingredients": "Units, packs, prices", "recipes": "Grams per portion", "purchases": "What was bought",
+              "stock": "Closing stock counts", "calendar": "Closures and headcount"}
+
+
 @app.get("/inbox", response_class=HTMLResponse)
 def inbox_page(request: Request, db: Session = Depends(get_db)):
     uploads = db.scalars(select(Upload).order_by(Upload.created_at.desc()).limit(15)).all()
@@ -398,14 +478,91 @@ def inbox_page(request: Request, db: Session = Depends(get_db)):
     return render(request, "inbox.html", db, uploads=uploads, kinds=ingest.KINDS, pending=pending, bills=bill_rows,
                   to_review=to_review, dishes=db.scalars(select(Dish).order_by(Dish.name)).all(),
                   ingredients=db.scalars(select(Ingredient).order_by(Ingredient.name)).all(), inbound=inbound,
-                  llm=bills.llm_enabled())
+                  llm=bills.llm_enabled(), kind_hints=KIND_HINTS)
 
 
 @app.post("/inbox/upload")
 async def inbox_upload(kind: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db)):
     content = await file.read()
     up = ingest.handle_upload(db, kind, file.filename or "upload.csv", content)
-    return back("/inbox", f"{up.filename}: {up.rows_ok} rows saved, {up.rows_failed} failed")
+    return back("/inbox", f"{up.filename}: {up.rows_ok} rows saved, {up.rows_failed} failed",
+                "ok" if up.status == "ok" else "warn" if up.status == "partial" else "bad")
+
+
+PENDING_DIR = config.UPLOAD_DIR / "pending"
+
+
+def _pending_path(token: str):
+    if not token.isalnum():
+        raise HTTPException(404)
+    meta = PENDING_DIR / f"{token}.json"
+    if not meta.exists():
+        raise HTTPException(404, "That upload has expired. Please drop the file again.")
+    info = json.loads(meta.read_text())
+    return info, (PENDING_DIR / token).read_bytes()
+
+
+def _preview(request: Request, db: Session, token: str, kind: str, filename: str, content: bytes, mapping: dict | None):
+    try:
+        raw = ingest.read_table(filename, content)
+    except Exception as exc:  # noqa: BLE001 - shown to the person
+        return back("/inbox", f"Couldn't read {filename}: {exc}. Save it as CSV or .xlsx and try again.", "bad")
+    if raw.empty:
+        return back("/inbox", f"{filename} has no rows", "bad")
+    spec = ingest.KINDS[kind]
+    mapping = mapping if mapping is not None else ingest.guess_mapping(raw, kind)
+    df, missing = ingest.apply_mapping(raw, kind, mapping)
+    ok, errors = 0, []
+    if not missing:
+        dry = SessionLocal()
+        try:
+            ok, errors = ingest.import_rows(dry, kind, df, commit=False)
+        finally:
+            dry.rollback()
+            dry.close()
+    return render(request, "inbox_map.html", db, token=token, kind=kind, spec=spec, filename=filename,
+                  columns=list(raw.columns), mapping=mapping, missing=missing, sample=raw.head(6).fillna("").to_dict("records"),
+                  n_rows=len(raw), ok=ok, errors=errors)
+
+
+def _mapping_from_form(form, kind: str) -> dict:
+    spec = ingest.KINDS[kind]
+    return {f: str(form.get(f"map_{f}") or "") for f in spec["required"] + spec["optional"]}
+
+
+@app.post("/inbox/preview", response_class=HTMLResponse)
+async def inbox_preview(request: Request, kind: str = Form(...), file: UploadFile = File(...), db: Session = Depends(get_db)):
+    if kind not in ingest.KINDS:
+        return back("/inbox", "Pick what kind of data this is", "bad")
+    content = await file.read()
+    if not content:
+        return back("/inbox", "That file is empty", "bad")
+    import secrets
+
+    PENDING_DIR.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(8)
+    filename = os.path.basename(file.filename or "upload.csv")
+    (PENDING_DIR / token).write_bytes(content)
+    (PENDING_DIR / f"{token}.json").write_text(json.dumps(dict(kind=kind, filename=filename)))
+    return _preview(request, db, token, kind, filename, content, None)
+
+
+@app.post("/inbox/preview/{token}", response_class=HTMLResponse)
+async def inbox_recheck(request: Request, token: str, db: Session = Depends(get_db)):
+    info, content = _pending_path(token)
+    form = await request.form()
+    return _preview(request, db, token, info["kind"], info["filename"], content, _mapping_from_form(form, info["kind"]))
+
+
+@app.post("/inbox/import/{token}")
+async def inbox_import(request: Request, token: str, db: Session = Depends(get_db)):
+    info, content = _pending_path(token)
+    form = await request.form()
+    up = ingest.handle_upload(db, info["kind"], info["filename"], content, _mapping_from_form(form, info["kind"]))
+    for f in (PENDING_DIR / token, PENDING_DIR / f"{token}.json"):
+        f.unlink(missing_ok=True)
+    kind = "ok" if up.status == "ok" else ("warn" if up.status == "partial" else "bad")
+    return back("/inbox", f"{up.filename}: {up.rows_ok} rows saved" + (f", {up.rows_failed} need fixing" if up.rows_failed else ""), kind)
 
 
 @app.get("/inbox/template/{kind}.csv", response_class=PlainTextResponse)
@@ -537,6 +694,48 @@ async def settings_save(request: Request, db: Session = Depends(get_db)):
     if plan and plan.status == "draft" and "buffer_pct" in form:
         plan_engine.build_plan(db, plan.target_date, run_date())
     return back("/sources", "Settings saved")
+
+
+# ------------------------------------------------------------------ Offline support and error pages
+@app.get("/sw.js")
+def service_worker():
+    with open(os.path.join(HERE, "static", "sw.js"), encoding="utf-8") as f:
+        body = f.read().replace("__VERSION__", STATIC_VERSION)
+    return Response(body, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/offline", response_class=HTMLResponse)
+def offline_page(request: Request, db: Session = Depends(get_db)):
+    return render(request, "offline.html", db)
+
+
+@app.get("/manifest.webmanifest")
+def manifest(db: Session = Depends(get_db)):
+    return JSONResponse(dict(name="AnnaLedger", short_name="AnnaLedger", start_url="/", display="standalone",
+                             background_color="#F7F4EE", theme_color="#1F6B4A",
+                             icons=[dict(src="/static/icon.svg", sizes="any", type="image/svg+xml", purpose="any maskable")]),
+                        media_type="application/manifest+json")
+
+
+from starlette.exceptions import HTTPException as StarletteHTTPException  # noqa: E402
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    if request.url.path.startswith("/api/") or "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    with session_scope() as db:
+        return render(request, "error.html", db, status_code=exc.status_code, code=exc.status_code,
+                      detail=exc.detail if exc.status_code != 404 else "")
+
+
+@app.exception_handler(Exception)
+async def server_error(request: Request, exc: Exception):
+    log.exception("Unhandled error on %s", request.url.path)
+    if request.url.path.startswith("/api/") or "text/html" not in request.headers.get("accept", ""):
+        return JSONResponse({"detail": "Internal error"}, status_code=500)
+    with session_scope() as db:
+        return render(request, "error.html", db, status_code=500, code=500, detail="")
 
 
 # ------------------------------------------------------------------ JSON API

@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Page not found' if code == 404 else 'Something went wrong' }}{% endblock %}
+{% block content %}
+<div class="card mt-5">
+  {% if code == 404 %}
+    {{ ui.empty('search', "We can't find that page", "It may have moved. Tomorrow's plan is always on the home screen.", "/", "Go to the plan") }}
+  {% elif code >= 500 %}
+    {{ ui.empty('alert', "Something went wrong on our side", "Your data is safe. Try again in a minute; if it keeps happening, tell the AnnaLedger team what you were doing.", "/", "Go to the plan") }}
+  {% else %}
+    {{ ui.empty('alert', "That didn't work", detail or "Please go back and try again.", "/", "Go to the plan") }}
+  {% endif %}
+</div>
+{% endblock %}

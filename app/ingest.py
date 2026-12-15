@@ -142,7 +142,8 @@ def _upsert(db, model, keys: dict, values: dict):
             setattr(row, k, v)
 
 
-def import_rows(db: Session, kind: str, df: pd.DataFrame) -> tuple[int, list[str]]:
+def import_rows(db: Session, kind: str, df: pd.DataFrame, commit: bool = True) -> tuple[int, list[str]]:
+    """Save the rows. With commit=False nothing is committed, so the caller can roll back (a dry run)."""
     lk = Lookup(db)
     ok, errors = 0, []
     for i, r in enumerate(df.to_dict("records"), start=2):  # row 1 is the header
@@ -222,16 +223,37 @@ def import_rows(db: Session, kind: str, df: pd.DataFrame) -> tuple[int, list[str
             ok += 1
         except (ValueError, KeyError, TypeError) as exc:
             errors.append(f"row {i}: {exc}")
-    db.commit()
+    if commit:
+        db.commit()
     return ok, errors
 
 
-def handle_upload(db: Session, kind: str, filename: str, content: bytes) -> Upload:
+def apply_mapping(df: pd.DataFrame, kind: str, mapping: dict[str, str]) -> tuple[pd.DataFrame, list[str]]:
+    """Use the columns the person picked (field -> column in the file) instead of guessing."""
+    spec = KINDS[kind]
+    chosen = {f: c for f, c in mapping.items() if c and c in df.columns and f in spec["required"] + spec["optional"]}
+    missing = [f for f in spec["required"] if f not in chosen]
+    return df[list(chosen.values())].set_axis(list(chosen.keys()), axis=1), missing
+
+
+def guess_mapping(df: pd.DataFrame, kind: str) -> dict[str, str]:
+    """field -> column in the file, using the same aliases as the import."""
+    spec = KINDS[kind]
+    out = {}
+    for col in spec["required"] + spec["optional"]:
+        for alias in [col] + ALIASES.get(col, []):
+            if alias in df.columns and alias not in out.values():
+                out[col] = alias
+                break
+    return out
+
+
+def handle_upload(db: Session, kind: str, filename: str, content: bytes, mapping: dict[str, str] | None = None) -> Upload:
     if kind not in KINDS:
         raise ValueError(f"unknown upload type '{kind}'")
     try:
         df = read_table(filename, content)
-        df, missing = map_columns(df, kind)
+        df, missing = apply_mapping(df, kind, mapping) if mapping else map_columns(df, kind)
         if missing:
             raise ValueError(f"missing column(s): {', '.join(missing)}")
         ok, errors = import_rows(db, kind, df)
