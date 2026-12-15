@@ -27,6 +27,17 @@ AUTO_SEED=0 uvicorn app.main:app    # or start empty and upload your own data
 
 Tests: `pytest -q`.
 
+## Test it live
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/ritobandas2027-sudo/annaledger)
+
+`render.yaml` sets up a free Render web service (Singapore region) that runs the sample cafe.
+Sign in to Render with GitHub, give it access to this repository, click Apply, and in a few
+minutes you get a public `https://annaledger-xxxx.onrender.com` link. The free plan sleeps after
+15 minutes without visits (the first visit after that takes about a minute) and has no disk, so
+the data resets to the sample cafe on every deploy. Keys are optional and can be added later
+under Environment.
+
 ## Screens
 
 The web app is built for a cafe manager on a phone at night, and works just as well on a laptop.

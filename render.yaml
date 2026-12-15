@@ -1,0 +1,30 @@
+# Render Blueprint: a free test deployment of AnnaLedger.
+# Deploy: https://render.com/deploy?repo=https://github.com/ritobandas2027-sudo/annaledger
+# The free plan has no persistent disk, so the SQLite database resets on every
+# deploy or restart and the app reloads the sample cafe (AUTO_SEED=1).
+services:
+  - type: web
+    name: annaledger
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: AUTO_SEED
+        value: "1"
+      - key: SCHEDULER_ENABLED
+        value: "1"
+      - key: WHATSAPP_PROVIDER
+        value: log
+      - key: DATA_GOV_IN_API_KEY
+        sync: false
+      - key: CALENDARIFIC_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
