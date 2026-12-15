@@ -9,15 +9,38 @@
 </header>
 
 <nav class="segmented" aria-label="Jump to">
+  <a href="#note">{{ ui.icon('mic', 'sm') }}Tell</a>
   <a href="#upload">{{ ui.icon('upload', 'sm') }}Upload</a>
   <a href="#bills">{{ ui.icon('file', 'sm') }}Bills{% if pending %} <span class="chip warn">{{ pending|length }}</span>{% endif %}</a>
   <a href="#bin">{{ ui.icon('camera', 'sm') }}Bin labels{% if to_review %} <span class="chip">{{ to_review|length }}</span>{% endif %}</a>
   <a href="#history">{{ ui.icon('clock', 'sm') }}History</a>
 </nav>
 
+{# ---------------------------------------------------------------- note: type, dictate or record #}
+<section class="card note-box" id="note" aria-labelledby="h-note" style="scroll-margin-top:16px">
+  <div class="card-head"><div><h2 id="h-note">Tell AnnaLedger <span class="hi" lang="hi">बताइए</span></h2>
+    <p>What was cooked, what's left in the store, what came in, what was thrown. Type it, or tap the mic and say it in Hindi or English.</p></div></div>
+  <form method="post" action="/inbox/note" enctype="multipart/form-data" class="stack" data-note-form>
+    <div class="field">
+      <label for="note-text" class="sr-only">Your note</label>
+      <textarea id="note-text" class="input" name="text" rows="3" placeholder="e.g. aaj lunch mein dal makhani 120, rajma 80 banaya" data-note-text></textarea>
+    </div>
+    <div class="inline-form" style="align-items:flex-end">
+      <div class="field" style="flex:1 1 180px"><label class="xs" for="note-kind">This is</label>
+        <select id="note-kind" class="select sm" name="kind"><option value="">Let AnnaLedger tell</option><option value="production">What was cooked</option>
+          <option value="stock">Stock count</option><option value="purchases">What came in (bought)</option><option value="waste">What was thrown</option>
+          <option value="recipes">A recipe (recipe dish: ingredient grams, …)</option></select></div>
+      <button type="button" class="btn" data-note-mic aria-pressed="false" hidden>{{ ui.icon('mic') }}<span data-mic-label>Say it</span></button>
+      <label class="btn" title="Upload a recorded voice note">{{ ui.icon('upload', 'sm') }}Voice file<input type="file" name="audio" accept="audio/*" hidden data-note-audio></label>
+      <button class="btn primary">{{ ui.icon('check') }}<span class="spinner" aria-hidden="true"></span>Read it</button>
+    </div>
+    <p class="xs muted">Nothing is saved until you check the rows on the next screen. The same works on WhatsApp: send the note, or a voice note, to the AnnaLedger number.</p>
+  </form>
+</section>
+
 {# ---------------------------------------------------------------- upload #}
 <section class="card" id="upload" aria-labelledby="h-up" style="scroll-margin-top:16px">
-  <div class="card-head"><div><h2 id="h-up">Upload a file</h2><p>CSV or Excel. You'll check the columns before anything is saved.</p></div></div>
+  <div class="card-head"><div><h2 id="h-up">Upload a file</h2><p>CSV or Excel, or a photo or PDF of a menu, recipe sheet or register{{ '' if llm else ' (photos and PDFs need Claude to be set up)' }}. You'll check the rows before anything is saved.</p></div></div>
   <ol class="steps" aria-label="Steps"><li aria-current="step">Choose file</li><li>Check columns</li><li>Import</li></ol>
   <form method="post" action="/inbox/preview" enctype="multipart/form-data" class="stack">
     <fieldset>
@@ -32,8 +55,8 @@
     <label class="dropzone" data-dropzone data-autosubmit>
       <span class="big">{{ ui.icon('upload') }}</span>
       <strong>Drop a file here, or tap to choose</strong>
-      <span class="small muted" data-file-name>.csv, .xlsx or .xls · column names don't have to match exactly</span>
-      <input type="file" name="file" accept=".csv,.xlsx,.xls" required aria-label="Choose a CSV or Excel file">
+      <span class="small muted" data-file-name>.csv, .xlsx, .xls, .pdf or a photo · column names don't have to match exactly</span>
+      <input type="file" name="file" accept=".csv,.xlsx,.xls,.pdf,image/*" required aria-label="Choose a CSV, Excel, PDF or photo file">
     </label>
     <noscript><button class="btn primary">Check the file</button></noscript>
   </form>

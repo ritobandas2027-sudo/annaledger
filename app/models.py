@@ -143,6 +143,9 @@ class StockCount(Base):
 class BinEvent(Base):
     __tablename__ = "bin_events"
     id: Mapped[int] = mapped_column(primary_key=True)
+    # The bin's own id for the throw. Re-sent events (retries, the pull connector) are ignored, not doubled.
+    event_id: Mapped[str | None] = mapped_column(String(80), nullable=True, unique=True)
+    received_via: Mapped[str] = mapped_column(String(20), default="push")  # push | pull | manual
     bin_id: Mapped[str] = mapped_column(String(40))
     ts: Mapped[datetime] = mapped_column(DateTime, index=True)
     weight_before_g: Mapped[float] = mapped_column(Float)
@@ -162,6 +165,18 @@ class BinEvent(Base):
         return max(0.0, self.weight_after_g - self.weight_before_g)
 
 
+class BinDevice(Base):
+    """A smart bin we have heard from: when it last sent anything, so a silent bin shows up as a gap."""
+
+    __tablename__ = "bin_devices"
+    bin_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=now)
+    last_event_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    firmware_version: Mapped[str] = mapped_column(String(40), default="")
+    battery_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    location: Mapped[str] = mapped_column(String(80), default="")
+
+
 # ---------------------------------------------------------------- context data
 class CalendarDay(Base):
     __tablename__ = "calendar_days"
@@ -173,6 +188,50 @@ class CalendarDay(Base):
     office_open: Mapped[bool] = mapped_column(Boolean, default=True)
     headcount_pct: Mapped[float] = mapped_column(Float, default=100.0)
     source: Mapped[str] = mapped_column(String(40), default="builtin")
+
+
+EVENT_KINDS = {
+    # kind: (label, default effect on demand in % before the kitchen has its own history of such days)
+    "cricket": ("Cricket match", -8.0),
+    "concert": ("Concert or big event nearby", 10.0),
+    "exam": ("Exams", -5.0),
+    "election": ("Election or dry day", -10.0),
+    "dry_day": ("Dry day", -5.0),
+    "wedding": ("Wedding season day", -6.0),
+    "bandh": ("Strike, bandh or road closure", -35.0),
+    "pollution": ("Pollution curbs (GRAP)", -8.0),
+    "promo": ("Offer or promotion", 15.0),
+    "other": ("Other event", 0.0),
+}
+
+
+class LocalEvent(Base):
+    """Things outside the festival calendar that move demand: matches, concerts, exams, elections,
+    dry days, bandhs, pollution curbs, the kitchen's own promotions. From a calendar feed, the
+    built-in table or typed in by the team."""
+
+    __tablename__ = "local_events"
+    __table_args__ = (UniqueConstraint("date", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    date: Mapped[date] = mapped_column(Date, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(20), default="other")
+    impact_pct: Mapped[float | None] = mapped_column(Float, nullable=True)  # the team's own guess, if any
+    slots: Mapped[str] = mapped_column(String(60), default="")  # empty = all day
+    source: Mapped[str] = mapped_column(String(40), default="manual")
+
+
+class MacroIndicator(Base):
+    """Monthly economy-wide numbers (food inflation, fuel, LPG) and the kitchen's own cost index."""
+
+    __tablename__ = "macro_indicators"
+    __table_args__ = (UniqueConstraint("month", "name"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    month: Mapped[date] = mapped_column(Date, index=True)  # first day of the month
+    name: Mapped[str] = mapped_column(String(60))  # cpi_food_yoy | cpi_yoy | lpg_19kg | kitchen_basket
+    value: Mapped[float] = mapped_column(Float)
+    source: Mapped[str] = mapped_column(String(40), default="manual")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class MandiPrice(Base):
@@ -195,6 +254,7 @@ class Weather(Base):
     tmax: Mapped[float] = mapped_column(Float)
     tmin: Mapped[float] = mapped_column(Float)
     rain_mm: Mapped[float] = mapped_column(Float, default=0.0)
+    aqi: Mapped[float | None] = mapped_column(Float, nullable=True)  # US AQI, daily max (Open-Meteo air quality)
     source: Mapped[str] = mapped_column(String(40))
     is_forecast: Mapped[bool] = mapped_column(Boolean, default=False)
     fetched_at: Mapped[datetime] = mapped_column(DateTime, default=now)
@@ -236,6 +296,7 @@ class Plan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | approved
     buffer_pct: Mapped[float] = mapped_column(Float, default=10.0)
+    buffer_mode: Mapped[str] = mapped_column(String(10), default="flat")  # flat | smart
     approved_by: Mapped[str] = mapped_column(String(80), default="")
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     notes: Mapped[str] = mapped_column(Text, default="")
@@ -256,6 +317,11 @@ class PlanLine(Base):
     final: Mapped[int] = mapped_column(Integer)  # after manager edits
     edited: Mapped[bool] = mapped_column(Boolean, default=False)
     reasons: Mapped[list] = mapped_column(JSON, default=list)
+    # Economics of the suggested number (see engine/plan.py): the chance it covers demand, and the
+    # expected rupees of food left over vs margin lost to running out, at the final number.
+    service_level: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exp_leftover_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    exp_lost_margin: Mapped[float | None] = mapped_column(Float, nullable=True)
     plan: Mapped[Plan] = relationship(back_populates="lines")
     dish: Mapped[Dish] = relationship()
 

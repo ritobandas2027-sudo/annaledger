@@ -176,3 +176,69 @@ def confirm_purchase(db: Session, purchase: Purchase, ingredient_id: int | None,
         if not left:
             bill.status = "confirmed"
     db.commit()
+
+
+# ------------------------------------------------------------------ other documents (menus, recipes, stock sheets)
+DOC_PROMPT = """This is a {what} from an Indian kitchen (a photo, scan or PDF; it may be handwritten, in Hindi or English).
+Extract every row as a table with these columns: {columns}.
+{rules}
+Dish names known to the kitchen: {dishes}
+Ingredient names known to the kitchen: {ingredients}
+Use those exact names where an item clearly matches one; otherwise write the name as printed.
+Leave a cell empty rather than guess. Dates as YYYY-MM-DD."""
+
+DOC_RULES = {
+    "menu": ("menu card", "slots is a comma-separated list of breakfast, lunch, snacks (guess from the section of the menu); price in rupees."),
+    "recipes": ("recipe sheet", "qty_per_portion is grams (or ml, or pieces when unit is pc) of the ingredient in ONE portion; divide batch recipes by the number of portions they make."),
+    "stock": ("stock register or store-room count", "qty is in kg, litres or pieces; convert grams to kg."),
+    "production": ("kitchen production sheet", "slot is breakfast, lunch or snacks; cooked is portions."),
+    "sales": ("sales report", "slot is breakfast, lunch or snacks; qty is portions sold."),
+    "purchases": ("purchase bill or register", "qty in kg, litres or pieces; unit_price is rupees per that unit."),
+    "ingredients": ("ingredient or price list", "unit is kg, l or pc; price is rupees per unit."),
+    "waste": ("waste register", "kg is the weight thrown; source is kitchen or plate."),
+}
+
+
+def extract_rows(db: Session, kind: str, filename: str, content: bytes) -> tuple[list[dict], str]:
+    """Read a photo or PDF into rows of an upload kind with Claude. Returns (rows, message)."""
+    from .ingest import KINDS
+    from .models import Dish
+
+    if kind not in DOC_RULES:
+        return [], f"reading {kind} from a photo or PDF isn't supported; upload a CSV or Excel file"
+    if not llm_enabled():
+        return [], "reading photos and PDFs needs Claude (set ANTHROPIC_API_KEY); upload a CSV or Excel file instead"
+    import anthropic
+
+    media_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    data_b64 = base64.standard_b64encode(content).decode()
+    if media_type == "application/pdf":
+        block = {"type": "document", "source": {"type": "base64", "media_type": media_type, "data": data_b64}}
+    elif media_type.startswith("image/"):
+        block = {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data_b64}}
+    else:
+        return [], f"can't read a {media_type} file; send a photo, PDF, CSV or Excel file"
+    cols = KINDS[kind]["required"] + KINDS[kind]["optional"]
+    schema = {"type": "object", "additionalProperties": False, "required": ["rows"], "properties": {"rows": {
+        "type": "array", "items": {"type": "object", "additionalProperties": False, "required": cols,
+                                   "properties": {c: {"type": ["string", "number", "null"]} for c in cols}}}}}
+    what, rules = DOC_RULES[kind]
+    prompt = DOC_PROMPT.format(what=what, columns=", ".join(cols), rules=rules,
+                               dishes=", ".join(d.name for d in db.scalars(select(Dish))) or "none yet",
+                               ingredients=", ".join(i.name for i in db.scalars(select(Ingredient))) or "none yet")
+    try:
+        resp = anthropic.Anthropic().beta.messages.create(
+            model=config.LLM_MODEL, max_tokens=16000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+            messages=[{"role": "user", "content": [block, {"type": "text", "text": prompt}]}])
+    except (anthropic.AuthenticationError, TypeError):
+        return [], "no Anthropic credentials; set ANTHROPIC_API_KEY to read photos and PDFs"
+    except anthropic.APIError as exc:
+        return [], f"Claude couldn't read the file: {str(exc)[:150]}"
+    if resp.stop_reason == "refusal":
+        return [], "the model declined to read this file"
+    try:
+        rows = json.loads("".join(b.text for b in resp.content if b.type == "text")).get("rows", [])
+    except json.JSONDecodeError:
+        return [], "could not read the model's answer"
+    return rows, f"{len(rows)} rows read from {filename}; check them before importing"

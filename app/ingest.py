@@ -12,7 +12,9 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import CalendarDay, Dish, Ingredient, Production, Purchase, RecipeLine, Sale, StockCount, Upload, SLOTS
+from .models import (
+    SLOTS, BinEvent, CalendarDay, Dish, Ingredient, Production, Purchase, RecipeLine, Sale, StockCount, Upload,
+)
 
 KINDS = {
     "sales": dict(required=["date", "slot", "dish", "qty"], optional=["price"],
@@ -29,6 +31,8 @@ KINDS = {
                       help="Bills: what was bought, in purchase units (kg, l, pc)."),
     "stock": dict(required=["date", "ingredient", "qty"], optional=[],
                   help="Closing stock count per ingredient at the end of the day."),
+    "waste": dict(required=["date", "item", "kg"], optional=["source"],
+                  help="Food thrown away, when there is no smart bin or it missed something: a dish or ingredient and kg. source is kitchen (leftovers, spoiled) or plate."),
     "calendar": dict(required=["date"], optional=["office_open", "headcount_pct", "holiday_name", "note"],
                      help="Client office calendar: closures and expected headcount %."),
 }
@@ -39,6 +43,7 @@ FIELD_LABELS = {"date": "Date", "slot": "Meal (breakfast, lunch or snacks)", "di
                 "pack_size": "Pack size", "shelf_life_days": "Shelf life (days)", "prep_loss_pct": "Prep loss (%)",
                 "supplier": "Supplier", "category": "Category", "portion_g": "Portion (g)", "batch_kg": "Batch (kg)",
                 "min_portions": "Contracted minimum", "active": "On the menu", "mandi_commodity": "Mandi name",
+                "item": "Dish or ingredient", "kg": "Weight (kg)", "source": "Where (kitchen or plate)",
                 "office_open": "Office open", "headcount_pct": "Headcount (%)", "holiday_name": "Holiday", "note": "Note"}
 
 ALIASES = {
@@ -213,6 +218,22 @@ def import_rows(db: Session, kind: str, df: pd.DataFrame, commit: bool = True) -
             elif kind == "stock":
                 ing = lk.ingredient(r["ingredient"])
                 _upsert(db, StockCount, dict(date=_date(r["date"]), ingredient_id=ing.id), dict(qty=float(r["qty"]), source="upload"))
+            elif kind == "waste":
+                kg = float(r["kg"])
+                if not 0 < kg <= 200:
+                    raise ValueError(f"weight {kg} kg looks wrong (between 0 and 200)")
+                src = str(r.get("source") or "kitchen").strip().lower()
+                if src not in ("kitchen", "plate", "washing"):
+                    raise ValueError("source must be kitchen, plate or washing")
+                name = str(r["item"]).strip()
+                dish = lk.dishes.get(name.lower())
+                if dish is None and name.lower() not in lk.ings:
+                    raise ValueError(f"'{name}' is not a dish or ingredient on your lists")
+                d = _date(r["date"])
+                db.add(BinEvent(bin_id="manual", received_via="manual", ts=datetime.combine(d, datetime.min.time()).replace(hour=21),
+                                weight_before_g=0.0, weight_after_g=kg * 1000, source=src, dish_id=dish.id if dish else None,
+                                dish_guess=dish.name if dish else name, confidence=1.0, reviewed=True, label_correct=None,
+                                media=[], firmware_version=""))
             elif kind == "calendar":
                 d = _date(r["date"])
                 row = db.get(CalendarDay, d)

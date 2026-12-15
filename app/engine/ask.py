@@ -338,7 +338,8 @@ def answer_plan(db: Session, q: str, dish=None) -> dict:
                                              f"{', ' + str(l.batches) + ' batches' if l.batches else ''}). {c['why']}."),
                       dict(type="kpis", items=[dict(label="To cook", value=_num(l.final), note=f"likely range {_num(l.low)}–{_num(l.high)}", tone="neutral"),
                                                dict(label="Usual", value=_num(c["usual"]) if c["usual"] else "–", note="same weekday, recent weeks", tone="neutral"),
-                                               dict(label="Forecast", value=_num(l.forecast), note=f"+{plan.buffer_pct:.0f}% buffer on top", tone="neutral")])]
+                                               dict(label="Forecast", value=_num(l.forecast), note=(f"enough on about {round(l.service_level * 10)} days in 10" if l.service_level is not None
+                                                                                              else f"+{plan.buffer_pct:.0f}% buffer on top"), tone="neutral")])]
             if l.reasons:
                 blocks.append(dict(type="list", title="Why", items=[dict(title=r) for r in l.reasons]))
             return _reply(q, "plan", f"How much {dish.name} {day.lower()}?", steps, blocks, None,

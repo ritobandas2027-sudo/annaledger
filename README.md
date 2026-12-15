@@ -46,6 +46,7 @@ The web app is built for a cafe manager on a phone at night, and works just as w
 | Screen | What it's for |
 |---|---|
 | **Ask** | Ask a question by typing or voice ("why is our paneer bill up?", "kal kitna banana hai?"). It shows the steps it checked, its read with a confidence, charts and numbers from your own data, and a next step (approve, draft a WhatsApp order or supplier message) |
+| **Data health** | Every input the plan depends on (the deck's ten, plus weather, air quality, events and costs): where it comes from, how fresh it is, what it feeds, and the bin API for the hardware team |
 | **Plan** (home) | Tomorrow's plan, with up to three things it noticed tonight ("While you were closing"): dish cards with − / + to change portions, the reason behind each number ("Rain + holiday, +18% vs usual"), one Approve button, and the WhatsApp message |
 | **Buy list** | What to order, grouped by supplier, with price changes since yesterday. Share on WhatsApp, copy or print |
 | **Stock** | Tonight's stock count (searchable), then what went missing over the last 14 days |
@@ -66,23 +67,27 @@ app has a light and a dark theme, Hindi labels on the main navigation, and ₹ i
 | Context feeds | Sources and settings | Fetches mandi prices, weather and holidays on a schedule, with fallbacks and a status screen |
 | Purchases and stock | Data, Stock | Bills by CSV, or bill photo/PDF read by Claude into lines the manager confirms. Nightly stock count screen |
 | Kitchen ledger | Stock | opening + bought − used = expected; expected − counted = inventory waste, per ingredient per day, in ₹ |
-| Demand engine | Plan | Portions per dish per meal slot for the next 7 days with a low–high range and the reasons; plan and buy list for tomorrow |
+| Demand engine | Plan | Portions per dish per meal slot for the next 7 days with a low–high range and the reasons; event effects learned per kind; how much to cook per dish from margin vs leftover cost; plan and buy list for tomorrow |
+| Capture | Data | "Tell AnnaLedger": typed, dictated or recorded notes ("dal makhani 120, rajma 80 banaya"); WhatsApp text and voice notes; photos and PDFs of menus, recipes and registers |
 | Inventory waste | Stock, Insights | Daily, by ingredient, in kg and ₹ |
 | Recommendations | Insights | Portion size, over-cooking, hero products, reprice, drop or make-to-order, cheaper swaps when mandi prices spike, stock up when they dip; each with its evidence |
 | Owner outputs | Plan | Nightly WhatsApp message (English or Hindi) with plan, buy list and yesterday's waste; replies "OK" or "dal makhani 150" approve or edit |
-| Bin connector | Insights, Data | `POST /api/bin/events`; waste by source (plate, kitchen, washing); label review queue |
+| Bin connector | Insights, Data, Data health | `POST /api/bin/events` (+ batch, heartbeat, status), token auth, duplicate-safe `event_id`, pull from the bin maker's cloud; waste by source; label review queue |
 | Accuracy tracking | Plan, Insights | Forecast error per dish per day vs the kitchen's own plan; bin dish-recognition accuracy |
 
 ### The nightly run
 
 `python -m app.pipeline` (or the scheduler inside the app, or Refresh data on the Plan screen):
 
-1. Refresh public data: mandi prices, weather, holidays.
+1. Refresh public data: mandi prices, weather and air quality, holidays, local events, costs and inflation.
 2. Forecast portions per dish per slot for the next 7 days.
-3. Build tomorrow's plan: forecast + buffer, rounded up to 5, never below the contracted minimum.
+3. Build tomorrow's plan: per dish, the quantity that balances lost margin against leftover food cost
+   (or forecast + a flat buffer), rounded to 5, never below the contracted minimum.
 4. Build the buy list: plan × recipes − stock, in pack sizes, priced at today's mandi rate.
 5. Flag dishes the forecast missed by more than 25% yesterday.
 6. Send the WhatsApp message (at the send time, default 22:30 IST).
+
+The full reference, with every input and formula, is [`docs/PIPELINE.md`](docs/PIPELINE.md).
 
 ### How the forecast works
 
@@ -90,7 +95,10 @@ Two models, both tested on the cafe's own history every night (walk-forward over
 
 * **Baseline**: average of the same weekday over the last 4 weeks.
 * **Model**: gradient boosting (Poisson loss) on recent levels (same weekday, last 7 and 28 days),
-  weekday, office headcount, holidays, fasting periods (Navratri, Ramzan), temperature and rain.
+  weekday, office headcount, holidays, the week before a major festival, fasting periods (Navratri,
+  Ramzan), temperature, rain and air quality.
+* **Events** (cricket matches, bandhs, dry days, offers…): a multiplier per kind of event, learned from
+  the kitchen's own past days of that kind and starting from a default or the team's guess.
 
 The engine uses whichever had the lower error, and sets the low–high range from the errors it
 actually made in that backtest (10th–90th percentile, wider further out). When a dish sold out,
@@ -106,6 +114,9 @@ data; the real test is the cafe's history.
 |---|---|---|---|
 | Mandi prices | data.gov.in "current daily price" API (needs a free key) | Agmarknet and eNAM page scrapers | Last known price; buy list shows "price not updated" after 3 days |
 | Weather | Open-Meteo (no key) | – | Monthly normals for Gurugram |
+| Air quality (AQI) | Open-Meteo air-quality API (no key) | – | Monthly normals for Gurugram |
+| Local events | Calendar feeds (.ics links on Settings) | Fixed dry days (restaurants, hotels) | The team's own entries |
+| Food inflation | MOSPI eSankhyiki API (free login) | – | Typed in on Settings; the kitchen's own basket index needs no source |
 | Holidays | Calendarific (needs a free key) | Built-in table, approximate festival dates | Team adds days on the Sources screen |
 | Season | Computed from the date | – | – |
 | Office calendar | Client upload (Data) or manual days | Weekday profile: closed Sunday, 35% Saturday, 85% Friday | – |
@@ -127,7 +138,8 @@ purchases and stock counts. Then turn off the sample banner by starting from an 
 
 ### Smart bin
 
-The bin posts one event per throw:
+The bin posts one event per throw (set `BIN_API_TOKEN` and send `Authorization: Bearer <token>` once
+the app is on the internet; send an `event_id` so retries are never counted twice):
 
 ```bash
 curl -X POST localhost:8000/api/bin/events -H 'content-type: application/json' -d '{
@@ -154,15 +166,14 @@ messages outside a 24-hour window need an approved template.
 |---|---|---|
 | Forecast unit | Portions per dish, with cooked kg and number of batches shown alongside | Dish portion weight and batch size on Menu |
 | Who approves the plan | The cafe manager, in the web app or by replying on WhatsApp | Settings: "Who approves the plan" |
-| Buffer (short vs waste) | 10% on top of the forecast, for every dish | Settings: "Safety buffer" |
+| How much to cook (short vs waste) | Smart: per dish, from price, recipe cost and forecast error; 50% of guests pick another dish when one runs out; leftovers worth nothing | Settings: "How much to cook", "Guests who pick another dish", "Leftover value recovered" |
+| Kind of kitchen | Office cafe | Settings: "Kind of kitchen" |
 | Minimum guarantee | Per-dish contracted minimum, 0 unless set | Menu: "Contracted minimum" |
 
 ## Not done yet
 
-* Hindi voice notes for bills (planned: speech-to-text, then the same parser).
-* Store-room photo for stock counts; scale integration.
+* Store-room photo for stock counts (photos of a written stock register work).
 * HungerBox / POS API for sales (CSV/Excel only for now).
-* Per-dish buffers and a buffer tuned from the cost of running out vs over-cooking.
 * Login and roles. Anyone who can reach the app can use every screen: run it on a private network
   or behind a login before putting real data in it.
 * Multi-kitchen. One kitchen per database.
@@ -174,8 +185,11 @@ app/
   main.py            web screens and JSON API
   pipeline.py        the nightly run
   scheduler.py       in-process jobs (collectors, nightly run, WhatsApp)
-  collectors/        mandi, weather, holidays: adapters with fallbacks
-  engine/            ledger, forecast, plan and buy list, waste, accuracy, recommendations
+  collectors/        mandi, weather + air quality, holidays, local events, costs/inflation: adapters with fallbacks
+  bins.py            smart-bin events in: push, batch, heartbeat, pull; checks and de-duplication
+  notes.py           short notes (typed, dictated, voice) to upload rows
+  voice.py           speech-to-text for voice notes
+  engine/            ledger, forecast, events, plan and buy list, waste, accuracy, costs, inputs (data health), recommendations
   ingest.py          CSV/Excel uploads
   bills.py           bill photos read by Claude, confirm queue
   whatsapp.py        message rendering, sending, replies

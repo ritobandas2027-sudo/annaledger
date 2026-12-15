@@ -62,6 +62,26 @@ class Calendarific(Adapter):
         return out
 
 
+def kitchen_type(db: Session) -> str:
+    return get_setting(db, "kitchen_type") or "office_cafe"
+
+
+def closed_weekdays(db: Session) -> set[int]:
+    raw = get_setting(db, "closed_weekdays") or ""
+    return {int(x) for x in raw.replace(" ", "").split(",") if x.isdigit() and int(x) < 7}
+
+
+def default_day(db: Session, d: date) -> tuple[bool, float]:
+    """(open, headcount %) for a day with no holiday, by kitchen type."""
+    if kitchen_type(db) == "office_cafe":
+        hc = WEEKDAY_HEADCOUNT[d.weekday()]
+        return hc > 0, float(hc)
+    # restaurants, hotels and cloud kitchens are open every day unless they close on a weekday;
+    # "headcount" stays 100 and the forecast learns the weekday pattern from sales.
+    is_open = d.weekday() not in closed_weekdays(db)
+    return is_open, 100.0 if is_open else 0.0
+
+
 def build_calendar(db: Session, holidays, start: date, end: date, source: str) -> int:
     hmap = {}
     for d, name, closes in holidays:
@@ -70,6 +90,7 @@ def build_calendar(db: Session, holidays, start: date, end: date, source: str) -
             hmap[d] = (prev[0] + " / " + name, prev[1] or closes)
         else:
             hmap[d] = (name, closes)
+    office = kitchen_type(db) == "office_cafe"
     n = 0
     d = start
     while d <= end:
@@ -80,15 +101,17 @@ def build_calendar(db: Session, holidays, start: date, end: date, source: str) -
         if row is None:
             row = CalendarDay(date=d)
             db.add(row)
-        hc = WEEKDAY_HEADCOUNT[d.weekday()]
+        _open, hc = default_day(db, d)
         name, closes = hmap.get(d, ("", False))
         row.is_holiday = bool(name)
         row.holiday_name = name
         fast = fasting_for(d)
         row.is_fasting, row.fasting_name = bool(fast), fast
-        if closes:
+        # An office holiday closes an office cafe; a restaurant stays open and the forecast
+        # learns what the festival does to its sales.
+        if office and closes:
             hc = 0
-        elif name:
+        elif office and name:
             hc = min(hc, 70)
         row.headcount_pct = hc
         row.office_open = hc > 0

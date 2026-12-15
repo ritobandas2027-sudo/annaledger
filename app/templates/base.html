@@ -26,7 +26,7 @@
   ("/inventory", "Stock", "स्टॉक", "box", ["/inventory"]),
   ("/insights", "Insights", "रिपोर्ट", "chart", ["/insights"]),
 ] %}
-{% set setup = [("/menu", "Menu", "मेन्यू", "book"), ("/inbox", "Data", "डेटा", "inbox"), ("/sources", "Settings", "सेटिंग", "sliders")] %}
+{% set setup = [("/menu", "Menu", "मेन्यू", "book"), ("/inbox", "Data", "डेटा", "inbox"), ("/inputs", "Data health", "सेहत", "database"), ("/sources", "Settings", "सेटिंग", "sliders")] %}
 <div class="app">
   <nav class="side" aria-label="Main">
     <a class="brand" href="/"><span class="mark">{{ ui.icon('leaf') }}</span>AnnaLedger</a>
@@ -68,7 +68,7 @@
     <a href="/buy" {% if path == '/buy' %}aria-current="page"{% endif %}>{{ ui.icon('cart') }}<span>Buy</span><span class="hi" lang="hi">खरीद</span></a>
     <a href="/ask" class="ask-tab" {% if path == '/ask' %}aria-current="page"{% endif %}><span class="bubble">{{ ui.icon('ask') }}</span><span>Ask</span></a>
     <a href="/insights" {% if path == '/insights' %}aria-current="page"{% endif %}>{{ ui.icon('chart') }}<span>Insights</span><span class="hi" lang="hi">रिपोर्ट</span></a>
-    <a href="/more" {% if path in ('/more', '/menu', '/inbox', '/sources', '/inventory') or path.startswith('/inbox') %}aria-current="page"{% endif %}>{{ ui.icon('grid') }}<span>More</span><span class="hi" lang="hi">और</span>{% if inbox_pending %}<span class="badge-dot" aria-label="{{ inbox_pending }} items need a look"></span>{% endif %}</a>
+    <a href="/more" {% if path in ('/more', '/menu', '/inbox', '/sources', '/inventory', '/inputs') or path.startswith('/inbox') %}aria-current="page"{% endif %}>{{ ui.icon('grid') }}<span>More</span><span class="hi" lang="hi">और</span>{% if inbox_pending %}<span class="badge-dot" aria-label="{{ inbox_pending }} items need a look"></span>{% endif %}</a>
   </nav>
 </div>
 

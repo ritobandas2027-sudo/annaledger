@@ -124,6 +124,8 @@
           card.classList.toggle("edited", j.edited);
           const kg = $("[data-kg]", card); if (kg) kg.textContent = j.cooked_kg + " kg";
           const bt = $("[data-batches]", card); if (bt) bt.textContent = j.batches ?? "–";
+          const ec = $("[data-econ]", card); if (ec && j.econ_fmt) ec.textContent = j.econ_fmt;
+          const cv = $("[data-cover]", card); if (cv && j.cover_fmt) cv.textContent = j.cover_fmt;
           $$("[data-total-portions]").forEach((el) => (el.textContent = j.portions_fmt));
           $$("[data-total-buy]").forEach((el) => (el.textContent = j.buy_total_fmt));
           $$("[data-total-items]").forEach((el) => (el.textContent = j.buy_items));
@@ -227,4 +229,37 @@
   window.addEventListener("offline", net);
   net();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+})();
+
+// "Tell AnnaLedger" note box: dictate with the browser's speech recognition (Hindi or English), or pick a recorded voice note.
+(function () {
+  const form = document.querySelector("[data-note-form]");
+  if (!form) return;
+  const box = form.querySelector("[data-note-text]");
+  const mic = form.querySelector("[data-note-mic]");
+  const label = form.querySelector("[data-mic-label]");
+  const audio = form.querySelector("[data-note-audio]");
+  if (audio) audio.addEventListener("change", () => { if (audio.files.length) form.requestSubmit(); });
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR || !mic) return;
+  mic.hidden = false;
+  let rec = null;
+  mic.addEventListener("click", () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR();
+    rec.lang = navigator.language && navigator.language.startsWith("hi") ? "hi-IN" : "en-IN";
+    rec.interimResults = true;
+    rec.continuous = true;
+    const before = box.value ? box.value.trim() + ", " : "";
+    mic.setAttribute("aria-pressed", "true");
+    label.textContent = "Listening… tap to stop";
+    rec.onresult = (e) => {
+      let said = "";
+      for (let i = 0; i < e.results.length; i++) said += e.results[i][0].transcript;
+      box.value = before + said;
+    };
+    rec.onend = () => { mic.setAttribute("aria-pressed", "false"); label.textContent = "Say it"; rec = null; box.focus(); };
+    rec.onerror = () => { label.textContent = "Mic not available"; };
+    rec.start();
+  });
 })();

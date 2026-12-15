@@ -78,6 +78,41 @@ SEASONAL_WEATHER = {
     10: (33, 19, 0.04, 6), 11: (28, 13, 0.02, 4), 12: (22, 8, 0.05, 6),
 }
 
+# Gurugram monthly air quality normals (US AQI, typical daily max). Approximate, used only when the
+# Open-Meteo air-quality feed cannot be reached; winter smog (Nov-Jan) is the part that moves demand.
+SEASONAL_AQI = {1: 230, 2: 180, 3: 150, 4: 160, 5: 165, 6: 135, 7: 85, 8: 75, 9: 95, 10: 185, 11: 290, 12: 250}
+
+# Festivals big enough that the days before them change how people eat out and order in
+# (shopping, family meals at home, office parties). Matched against holiday names.
+MAJOR_FESTIVALS = ("diwali", "holi", "eid", "christmas", "new year", "dussehra", "raksha bandhan", "durga puja", "lohri")
+PRE_FESTIVAL_DAYS = 7
+
+# Dry days that apply across Delhi NCR every year (no liquor served): restaurants and hotels with a bar
+# feel these. State-specific and election dry days come from a calendar feed or are typed in.
+FIXED_DRY_DAYS = [(1, 26, "Republic Day (dry day)"), (8, 15, "Independence Day (dry day)"), (10, 2, "Gandhi Jayanti (dry day)")]
+
+# Words in a calendar feed's event title -> event kind (see models.EVENT_KINDS)
+EVENT_KEYWORDS = [
+    ("cricket", ("cricket", " vs ", " v ", "ipl", "t20", "odi", "test match", "world cup")),
+    ("election", ("election", "polling", "voting", "matdan")),
+    ("dry_day", ("dry day",)),
+    ("exam", ("exam", "board", "jee", "neet", "cuet")),
+    ("concert", ("concert", "live", "festival", "expo", "marathon", "match day")),
+    ("bandh", ("bandh", "strike", "chakka jam", "protest", "road closure")),
+    ("pollution", ("grap", "pollution", "odd-even", "odd even")),
+    ("wedding", ("wedding", "shaadi", "saya", "muhurat")),
+    ("promo", ("offer", "promo", "discount", "happy hour")),
+]
+
+
+def event_kind_for(title: str) -> str:
+    t = f" {title.lower()} "
+    for kind, words in EVENT_KEYWORDS:
+        if any(w in t for w in words):
+            return kind
+    return "other"
+
+
 # Indian crop seasons by month, used as a "season" feature and label
 def season_for(d: date) -> str:
     m = d.month

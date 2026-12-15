@@ -11,7 +11,7 @@ Run:  python -m app.seed  [--days 180] [--reset]
 import argparse
 import math
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 from sqlalchemy import delete
@@ -19,7 +19,9 @@ from sqlalchemy import delete
 from .collectors.holidays import build_calendar
 from .db import Base, engine, init_db, session_scope
 from .models import (
+    BinDevice,
     BinEvent,
+    LocalEvent,
     CalendarDay,
     Dish,
     Ingredient,
@@ -31,7 +33,7 @@ from .models import (
     StockCount,
     Weather,
 )
-from .reference import SEASONAL_WEATHER, holiday_table
+from .reference import SEASONAL_AQI, SEASONAL_WEATHER, holiday_table
 from .util import set_setting, to_purchase_units, today_ist
 from . import config
 
@@ -191,8 +193,9 @@ def seed(days: int = 180, seed_value: int = 42):
             temp_noise = 0.7 * temp_noise + rng.normal(0, 1.3)
             rain = float(rng.gamma(2, mm / 2)) if rng.random() < p_rain else 0.0
             tmax = tmax_n + temp_noise - (3 if rain > 5 else 0)
+            aqi = SEASONAL_AQI[d.month] * math.exp(rng.normal(0, 0.25)) * (0.7 if rain > 5 else 1.0)
             w = Weather(date=d, tmax=round(tmax, 1), tmin=round(tmin_n + temp_noise * 0.6, 1), rain_mm=round(rain, 1),
-                        source="sample", is_forecast=d >= today)
+                        aqi=round(min(500.0, aqi)), source="sample", is_forecast=d >= today)
             db.add(w)
             weather[d] = w
 
@@ -216,6 +219,19 @@ def seed(days: int = 180, seed_value: int = 42):
                                       max_price=round(modal * 1.15), modal_price=round(modal), source="sample"))
                     if m_i == 0 or market not in mandi_today:
                         mandi_today.setdefault(comm, {})[d] = modal
+
+        # ---- local events: India's T20 matches (evening; people leave early or eat at their desks) and one coming up
+        open_days = [start + timedelta(days=i) for i in range(35, days) if cal[start + timedelta(days=i)].office_open
+                     and (start + timedelta(days=i)).weekday() < 5]
+        match_days = sorted(rng.choice(len(open_days), size=min(6, len(open_days)), replace=False))
+        opponents = ["Australia", "England", "South Africa", "New Zealand", "Pakistan", "Sri Lanka"]
+        for k, idx in enumerate(match_days):
+            db.add(LocalEvent(date=open_days[int(idx)], name=f"India vs {opponents[k]} (T20)", kind="cricket", source="sample"))
+        nxt = today + timedelta(days=1)
+        while not cal.get(nxt) or not cal[nxt].office_open or nxt.weekday() >= 5:
+            nxt += timedelta(days=1)
+        db.add(LocalEvent(date=nxt, name="India vs West Indies (T20)", kind="cricket", source="sample"))
+        match_set = {open_days[int(i)] for i in match_days}
 
         # ---- demand, the kitchen's own production plan, sales
         sold_hist = defaultdict(dict)  # (dish, slot) -> {date: sold}
@@ -241,6 +257,10 @@ def seed(days: int = 180, seed_value: int = 42):
                         mu *= 1 + max(0.0, w.tmax - 30) * 0.015
                     if c.is_holiday and c.office_open:
                         mu *= 0.9
+                    if d in match_set:
+                        mu *= 0.88  # match day: fewer stay for snacks and lunch
+                    if w.aqi and w.aqi >= 300:
+                        mu *= 0.93  # smog: more people work from home
                     demand = max(0.0, rng.normal(mu, 2 + 0.09 * mu))
                     # kitchen's own plan: same weekday last week x 1.18, rounded up to 10
                     last = sold_hist[(dname, slot)].get(d - timedelta(days=7))
@@ -308,6 +328,11 @@ def seed(days: int = 180, seed_value: int = 42):
         # ---- smart bin events, last 21 days
         bin_start = today - timedelta(days=21)
         dish_names = list(DISHES)
+        n_ev = 0
+        for b, loc in (("BIN-01", "Dish return counter"), ("BIN-02", "Kitchen prep area")):
+            db.add(BinDevice(bin_id=b, last_seen=datetime.now(timezone.utc).replace(tzinfo=None), battery_pct=float(rng.uniform(60, 95)),
+                             firmware_version="0.9.2", location=loc,
+                             last_event_at=datetime.combine(today - timedelta(days=1), datetime.min.time()).replace(hour=17)))
         for i in range(21):
             d = bin_start + timedelta(days=i)
             if not cal[d].office_open:
@@ -332,7 +357,8 @@ def seed(days: int = 180, seed_value: int = 42):
                             guess, correct = "unknown or mixed", None
                         reviewed = bool((today - d).days > 3 and rng.random() < 0.5)
                         before = float(rng.uniform(2000, 15000))
-                        db.add(BinEvent(bin_id="BIN-01" if source == "plate" else "BIN-02", ts=ts,
+                        n_ev += 1
+                        db.add(BinEvent(event_id=f"sample-{n_ev}", bin_id="BIN-01" if source == "plate" else "BIN-02", ts=ts,
                                         weight_before_g=round(before), weight_after_g=round(before + g), source=source,
                                         dish_id=dishes[dname].id if source != "washing" else None,
                                         dish_guess=guess, confidence=round(float(rng.uniform(0.55, 0.98)), 2),

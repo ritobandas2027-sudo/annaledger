@@ -8,6 +8,10 @@
     <p class="lead"><b>{{ filename }}</b> · {{ n_rows|num }} rows of {{ kind }}. Match each field to a column in your file, then import.</p>
   </div>
 </header>
+{% if note %}
+<div class="econ-strip mt-3" role="status">{{ ui.icon('mic') }}<p class="grow">Read from your note: “{{ note }}”. Check the rows below, then import.
+  {% if unmatched %}<span class="muted" style="color:var(--accent-ink)">Not on your lists, so left out: {{ unmatched|join(', ') }}. Add them on the Menu screen, or say the name as it is written there.</span>{% endif %}</p></div>
+{% endif %}
 <ol class="steps" aria-label="Steps"><li class="done">Choose file</li><li aria-current="step">Check columns</li><li>Import</li></ol>
 
 <form method="post" action="/inbox/import/{{ token }}" class="grid lg-side" id="map-form">

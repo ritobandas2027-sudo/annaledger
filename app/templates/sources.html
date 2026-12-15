@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Settings and sources{% endblock %}
 {% block content %}
-{% set names = {'mandi': ('Mandi prices', 'tag', 'data.gov.in, then Agmarknet and eNAM'), 'weather': ('Weather', 'rain', 'Open-Meteo'), 'holidays': ('Holidays and festivals', 'calendar', 'Calendarific, then a built-in table')} %}
+{% set names = {'mandi': ('Mandi prices', 'tag', 'data.gov.in, then Agmarknet and eNAM'), 'weather': ('Weather and air quality', 'rain', 'Open-Meteo forecast and air quality'), 'holidays': ('Holidays and festivals', 'calendar', 'Calendarific, then a built-in table'), 'events': ('Local events', 'users', 'Calendar feeds, dry days and your own entries'), 'macro': ('Costs and inflation', 'rupee', 'Your own ingredient basket, and CPI food inflation from MOSPI')} %}
 <header class="page-head">
   <div>
     <h1>Settings and sources <span class="hi" lang="hi">सेटिंग</span></h1>
@@ -36,7 +36,11 @@
     {% for ok, label, detail in [
       (keys.data_gov, 'data.gov.in key', 'Set' if keys.data_gov else 'Missing: using the Agmarknet and eNAM scrapers'),
       (keys.calendarific, 'Calendarific key', 'Set' if keys.calendarific else 'Missing: using the built-in holiday table'),
-      (true, 'Open-Meteo weather', 'No key needed'),
+      (true, 'Open-Meteo weather and air quality', 'No key needed'),
+      (keys.mospi, 'MOSPI food inflation', 'Set' if keys.mospi else 'Missing: type the latest CPI food inflation below'),
+      (keys.bin_token, 'Smart bin security', 'Bins must send the access token' if keys.bin_token else 'Open: set BIN_API_TOKEN before the app is on the internet'),
+      (keys.bin_pull, 'Smart bin cloud (pull)', 'Fetching from the bin maker every 15 minutes' if keys.bin_pull else 'Not set: bins push events to the app directly'),
+      (keys.stt, 'Voice notes to text', 'On (Sarvam, Hindi and English)' if keys.stt else 'Off: voice notes are kept, the manager types or dictates in the app'),
       (keys.llm, 'Bill reading with Claude', 'On' if keys.llm else 'Off: bills are entered by hand'),
       (keys.whatsapp != 'log', 'WhatsApp', 'Sending through ' ~ keys.whatsapp if keys.whatsapp != 'log' else 'Not connected: messages are kept in the app')] %}
     <li class="row-item" style="min-height:52px"><span class="status-dot {{ 'ok' if ok else 'warn' }}" aria-hidden="true"></span><span class="grow"><b>{{ label }}</b><span class="small {{ 'muted' if ok }}" style="display:block">{{ detail }}</span></span></li>
@@ -49,7 +53,20 @@
     <div class="card-head"><div><h2 id="h-set">Kitchen settings</h2><p>Changing the buffer rebuilds tonight's draft plan.</p></div></div>
     <form method="post" action="/settings" class="form-grid cols-2">
       <div class="field span-2"><label for="s-name">Kitchen name</label><input id="s-name" class="input" name="kitchen_name" value="{{ settings.kitchen_name }}"></div>
-      <div class="field"><label for="s-buf">Safety buffer (%)</label><input id="s-buf" class="input num-in" name="buffer_pct" type="number" step="1" min="0" max="50" value="{{ settings.buffer_pct }}" inputmode="numeric" aria-describedby="s-buf-h"><span class="hint" id="s-buf-h">Extra on top of the forecast so you rarely run out</span></div>
+      <div class="field"><label for="s-type">Kind of kitchen</label><select id="s-type" class="select" name="kitchen_type" aria-describedby="s-type-h">
+        {% for v, l in [('office_cafe', 'Office cafe'), ('restaurant', 'Restaurant'), ('hotel', 'Hotel kitchen'), ('cloud_kitchen', 'Cloud kitchen')] %}<option value="{{ v }}" {{ 'selected' if settings.kitchen_type == v }}>{{ l }}</option>{% endfor %}</select>
+        <span class="hint" id="s-type-h">An office cafe closes on office holidays; a restaurant stays open and festivals move its sales</span></div>
+      <div class="field"><label for="s-closed">Closed on</label><select id="s-closed" class="select" name="closed_weekdays">
+        <option value="" {{ 'selected' if not settings.closed_weekdays }}>Open every day</option>
+        {% for i, d in [(0, 'Mondays'), (1, 'Tuesdays'), (2, 'Wednesdays'), (3, 'Thursdays'), (4, 'Fridays'), (5, 'Saturdays'), (6, 'Sundays')] %}<option value="{{ i }}" {{ 'selected' if settings.closed_weekdays == i|string }}>{{ d }}</option>{% endfor %}</select>
+        <span class="hint">Restaurants and hotels. Office cafes follow the office week.</span></div>
+      <div class="field span-2"><label for="s-mode">How much to cook</label><select id="s-mode" class="select" name="buffer_mode" aria-describedby="s-mode-h">
+        <option value="smart" {{ 'selected' if settings.buffer_mode != 'flat' }}>Smart: weigh lost sales against leftovers, per dish</option>
+        <option value="flat" {{ 'selected' if settings.buffer_mode == 'flat' }}>Flat: the same safety buffer on every dish</option></select>
+        <span class="hint" id="s-mode-h">Smart cooks more of dishes with a high margin and less of cheap ones, from each dish's price, recipe cost and how often the forecast misses it</span></div>
+      <div class="field"><label for="s-buf">Safety buffer (%)</label><input id="s-buf" class="input num-in" name="buffer_pct" type="number" step="1" min="0" max="50" value="{{ settings.buffer_pct }}" inputmode="numeric" aria-describedby="s-buf-h"><span class="hint" id="s-buf-h">Flat mode, and dishes with no recipe cost yet</span></div>
+      <div class="field"><label for="s-sub">Guests who pick another dish (%)</label><input id="s-sub" class="input num-in" name="substitution_pct" type="number" step="5" min="0" max="95" value="{{ settings.substitution_pct }}" inputmode="numeric" aria-describedby="s-sub-h"><span class="hint" id="s-sub-h">When a dish runs out. Higher means running out costs less.</span></div>
+      <div class="field"><label for="s-salv">Leftover value recovered (%)</label><input id="s-salv" class="input num-in" name="leftover_salvage_pct" type="number" step="5" min="0" max="95" value="{{ settings.leftover_salvage_pct }}" inputmode="numeric" aria-describedby="s-salv-h"><span class="hint" id="s-salv-h">Staff meals or next-day use. 0 if leftovers are thrown away.</span></div>
       <div class="field"><label for="s-appr">Who approves the plan</label><input id="s-appr" class="input" name="approver_role" value="{{ settings.approver_role }}"></div>
       <div class="field"><label for="s-phone">Manager's WhatsApp number</label><input id="s-phone" class="input" name="manager_phone" value="{{ settings.manager_phone }}" placeholder="91XXXXXXXXXX" inputmode="tel" autocomplete="tel"></div>
       <div class="field"><label for="s-lang">WhatsApp language</label><select id="s-lang" class="select" name="whatsapp_language"><option value="en" {{ 'selected' if settings.whatsapp_language == 'en' }}>English</option><option value="hi" {{ 'selected' if settings.whatsapp_language == 'hi' }}>हिन्दी (Hindi)</option></select></div>
@@ -66,6 +83,7 @@
           <div class="field"><label for="s-mkts">Mandi markets</label><input id="s-mkts" class="input" name="mandi_markets" value="{{ settings.mandi_markets }}"></div>
           <div class="field"><label for="s-mark">Wholesale markup on mandi</label><input id="s-mark" class="input num-in" name="mandi_markup" type="number" step="0.01" value="{{ settings.get('mandi_markup', '1.35') }}" aria-describedby="s-mark-h"><span class="hint" id="s-mark-h">1.35 means you pay 35% over the mandi rate</span></div>
           <div class="field"><label for="s-stale">Price is old after (days)</label><input id="s-stale" class="input num-in" name="price_stale_days" type="number" min="1" value="{{ settings.price_stale_days }}"></div>
+          <div class="field span-2"><label for="s-feeds">Event calendars (.ics links, one per line)</label><textarea id="s-feeds" class="input" name="event_feeds" rows="3" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" aria-describedby="s-feeds-h">{{ settings.event_feeds }}</textarea><span class="hint" id="s-feeds-h">Cricket fixtures, city events, the client office's calendar. Titles are sorted into kinds (match, exam, election, bandh…) by their words.</span></div>
         </div>
       </details>
       <div class="form-actions span-2"><button class="btn primary">{{ ui.icon('check') }}<span class="spinner" aria-hidden="true"></span>Save settings</button></div>
@@ -74,7 +92,14 @@
 
   <aside class="stack">
     <section class="card flush" aria-labelledby="h-cal">
-      <div class="card-head"><div><h2 id="h-cal">Coming up</h2><p>Holidays, fasting and closures, next 45 days</p></div></div>
+      <div class="card-head"><div><h2 id="h-cal">Coming up</h2><p>Holidays, fasting, closures and local events, next 45 days</p></div></div>
+      {% if events %}
+      <ul class="list">{% for e in events %}<li class="row-item" style="min-height:52px">
+        <span class="grow"><b>{{ e.name }}</b><span class="xs muted" style="display:block">{{ e.date | dmy }} · {{ event_kinds[e.kind][0] if e.kind in event_kinds else e.kind }} · {{ e.source }}</span></span>
+        {% set eff = effects.get(e.kind) %}
+        <span class="chip {{ 'warn' if eff and eff.effect < -0.03 else 'ok' if eff and eff.effect > 0.03 else '' }}" title="{{ 'Learned from ' ~ eff.n ~ ' past days' if eff and eff.n else 'Starting guess' }}">{{ '%+.0f'|format(((eff.effect|default(0)) * 100) if eff else (e.impact_pct or 0)) }}%</span>
+        <form method="post" action="/sources/event/{{ e.id }}/delete"><button class="btn sm ghost" aria-label="Remove {{ e.name }}">{{ ui.icon('x', 'sm') }}</button></form></li>{% endfor %}</ul>
+      {% endif %}
       {% if cal %}
       <ul class="list">{% for c in cal %}<li class="row-item" style="min-height:52px">
         <span class="grow"><b>{{ c.holiday_name or c.fasting_name or 'Office day' }}</b><span class="xs muted" style="display:block">{{ c.date | dmy }} · {{ c.source }}</span></span>
@@ -89,16 +114,50 @@
         </div>
         <div class="spread"><label class="check"><input type="checkbox" name="closed">Cafe closed</label><button class="btn sm">Add day</button></div>
       </form>
+      <form method="post" action="/sources/event" class="stack" style="padding:var(--s4);border-top:1px solid var(--line);background:var(--surface-2);gap:var(--s3)">
+        <b class="small">Add a local event</b>
+        <div class="inline-form">
+          <div class="field" style="flex:1 1 130px"><label class="xs" for="e-d">Date</label><input id="e-d" class="input sm" type="date" name="d" required></div>
+          <div class="field" style="flex:2 1 150px"><label class="xs" for="e-n">What is it</label><input id="e-n" class="input sm" name="name" required placeholder="e.g. India vs Australia"></div>
+        </div>
+        <div class="inline-form">
+          <div class="field" style="flex:2 1 150px"><label class="xs" for="e-k">Kind</label><select id="e-k" class="select sm" name="kind">{% for k, v in event_kinds.items() %}<option value="{{ k }}">{{ v[0] }}</option>{% endfor %}</select></div>
+          <div class="field" style="flex:1 1 90px"><label class="xs" for="e-i">Your guess %</label><input id="e-i" class="input sm num-in" name="impact" type="number" min="-90" max="200" inputmode="numeric" placeholder="auto"></div>
+          <div class="field" style="flex:1 1 110px"><label class="xs" for="e-s">Meal</label><select id="e-s" class="select sm" name="slots"><option value="">All day</option><option value="breakfast">Breakfast</option><option value="lunch">Lunch</option><option value="snacks">Snacks / evening</option></select></div>
+        </div>
+        <div class="spread"><span class="xs muted">The forecast learns each kind's effect from past days.</span><button class="btn sm">Add event</button></div>
+      </form>
     </section>
 
     <section class="card flush" aria-labelledby="h-wx">
       <div class="card-head"><div><h2 id="h-wx">Weather</h2><p>Recent days and the forecast</p></div></div>
-      <table><thead><tr><th scope="col">Day</th><th class="n" scope="col">High</th><th class="n" scope="col">Low</th><th class="n" scope="col">Rain, mm</th></tr></thead><tbody>
-      {% for w in wx %}<tr><td>{{ w.date | dmy }}{% if w.is_forecast %} <span class="chip" style="padding:0 6px">forecast</span>{% endif %}</td><td class="n">{{ w.tmax|num }}°</td><td class="n">{{ w.tmin|num }}°</td><td class="n">{{ w.rain_mm|num(1) }}</td></tr>
-      {% else %}<tr><td colspan="4" class="muted">No weather yet. Refresh the weather source.</td></tr>{% endfor %}</tbody></table>
+      <table><thead><tr><th scope="col">Day</th><th class="n" scope="col">High</th><th class="n" scope="col">Low</th><th class="n" scope="col">Rain, mm</th><th class="n" scope="col"><abbr title="US air quality index, daily max">AQI</abbr></th></tr></thead><tbody>
+      {% for w in wx %}<tr><td>{{ w.date | dmy }}{% if w.is_forecast %} <span class="chip" style="padding:0 6px">forecast</span>{% endif %}</td><td class="n">{{ w.tmax|num }}°</td><td class="n">{{ w.tmin|num }}°</td><td class="n">{{ w.rain_mm|num(1) }}</td><td class="n">{% if w.aqi is not none %}<span style="{{ 'color:var(--danger);font-weight:700' if w.aqi >= 300 else '' }}">{{ w.aqi|num }}</span>{% else %}–{% endif %}</td></tr>
+      {% else %}<tr><td colspan="5" class="muted">No weather yet. Refresh the weather source.</td></tr>{% endfor %}</tbody></table>
     </section>
   </aside>
 </div>
+
+<section class="card mt-4" aria-labelledby="h-macro">
+  <div class="card-head"><div><h2 id="h-macro">Costs and inflation</h2><p>What your own ingredient basket costs month by month, next to India's food inflation</p></div></div>
+  <div class="grid md-3">
+    <div><span class="small muted">Your ingredient basket</span>
+      <p class="stat"><span class="value">{% if basket %}{{ basket[-1].value|num(1) }}{% else %}–{% endif %}</span></p>
+      <p class="xs muted">{% if basket|length > 1 %}{{ basket[0].month.strftime('%b %Y') }} = 100 · {{ '%+.1f'|format(basket[-1].value - basket[-2].value) }} pts in a month{% else %}Needs recipes and sales or bills{% endif %}</p></div>
+    <div><span class="small muted">Food cost of an average plate</span>
+      <p class="stat"><span class="value">{% if plate %}₹{{ plate[-1].value|num(1) }}{% else %}–{% endif %}</span></p>
+      <p class="xs muted">{% if plate|length > 1 and plate[0].value %}{{ '%+.0f'|format((plate[-1].value / plate[0].value - 1) * 100) }}% since {{ plate[0].month.strftime('%b') }}{% endif %}</p></div>
+    <div><span class="small muted">Food inflation, India (CPI)</span>
+      <p class="stat"><span class="value">{% if cpi %}{{ cpi.value|num(1) }}%{% else %}–{% endif %}</span></p>
+      <p class="xs muted">{% if cpi %}{{ cpi.month.strftime('%b %Y') }} · {{ cpi.source }}{% else %}Not set yet{% endif %}</p></div>
+  </div>
+  <form method="post" action="/sources/macro" class="inline-form mt-3" style="border-top:1px solid var(--line);padding-top:var(--s3)">
+    <div class="field" style="flex:2 1 180px"><label class="xs" for="m-n">Number</label><select id="m-n" class="select sm" name="name"><option value="cpi_food_yoy">Food inflation, % a year (CPI)</option><option value="cpi_yoy">Retail inflation, % a year (CPI)</option><option value="lpg_19kg">Commercial LPG, ₹ per 19 kg</option></select></div>
+    <div class="field" style="flex:1 1 120px"><label class="xs" for="m-m">Month</label><input id="m-m" class="input sm" type="month" name="month" required></div>
+    <div class="field" style="flex:1 1 100px"><label class="xs" for="m-v">Value</label><input id="m-v" class="input sm num-in" type="number" step="0.01" name="value" required inputmode="decimal"></div>
+    <button class="btn sm" style="align-self:flex-end">Save</button>
+  </form>
+</section>
 
 <div class="grid md-2 mt-4">
   <section class="card flush" aria-labelledby="h-mandi">
