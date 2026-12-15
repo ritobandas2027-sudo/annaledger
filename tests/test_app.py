@@ -186,7 +186,7 @@ def test_setup_page_while_sample_cafe_loads(client):
     SETUP["ready"] = False
     try:
         r = client.get("/", headers={"accept": "text/html"})
-        assert r.status_code == 503 and "Setting up the sample cafe" in r.text
+        assert r.status_code == 200 and "Setting up the sample cafe" in r.text
         assert client.get("/api/health").json() == {"ok": True, "ready": False}
     finally:
         SETUP["ready"] = True
