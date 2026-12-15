@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Ask{% endblock %}
+{% block content %}
+<div class="ask" data-ask data-initial-q="{{ q }}">
+  <div class="ask-top">
+    <h1 data-ask-title>Ask AnnaLedger</h1>
+    <div class="tools">
+      <button class="btn" type="button" data-ask-new>{{ ui.icon('new', 'sm') }}New question</button>
+      <a class="btn only-desktop" href="/">{{ ui.icon('plan', 'sm') }}Tonight's plan</a>
+    </div>
+  </div>
+
+  <div class="ask-thread" data-thread aria-live="polite">
+    <div class="ask-hello" data-hello>
+      <p class="eyebrow-caps" style="margin:0 0 var(--s3);animation:rise 1s var(--ease) backwards">{{ kitchen }}</p>
+      <h2>What do you want to know about your kitchen?</h2>
+      <p>Ask in English or Hindi, by typing or with the mic. Every answer is worked out from your own sales, bills, stock and recipes, and shows what it checked.</p>
+      <div class="suggest stagger">
+        {% for s in suggestions %}<button type="button" data-ask-q="{{ s }}">{{ ui.icon('ask') }}{{ s }}</button>{% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="composer">
+    <div class="listening" data-listening hidden role="status"><span class="lbl"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Listening…</span><span class="said" data-said>Say your question</span></div>
+    <form data-ask-form>
+      <label class="sr-only" for="ask-input">Your question</label>
+      <textarea id="ask-input" name="q" rows="1" placeholder="Ask anything… e.g. why is our paneer bill up?" data-ask-input></textarea>
+      <div class="row2">
+        <a class="ib" href="/inbox" title="Add data: sales, bills, recipes" aria-label="Add data">{{ ui.icon('plus') }}</a>
+        <button class="ib mic" type="button" aria-pressed="false" aria-label="Ask with your voice" title="Ask with your voice (English or Hindi)" data-mic>{{ ui.icon('mic') }}</button>
+        <span class="sp"></span>
+        <button class="ib send" type="submit" aria-label="Ask" disabled data-send>{{ ui.icon('arrow-up') }}</button>
+      </div>
+    </form>
+    <p class="hint">Answers use your kitchen's data only. Nothing is sent or approved without your tap.</p>
+  </div>
+</div>
+{% endblock %}

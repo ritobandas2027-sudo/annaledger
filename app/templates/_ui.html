@@ -21,6 +21,16 @@
 <span class="delta {{ cls }}">{{ icon('arrow-up' if up else 'arrow-down', 'sm') }}<span>{{ (x|abs * 100)|round(d)|int if d == 0 else (x|abs * 100)|round(d) }}%</span><span class="sr-only">{{ 'up' if up else 'down' }}</span></span>{% endif %}
 {%- endmacro %}
 
+{% macro spark(values, tone="bad") -%}
+{% set vals = values|reject('none')|list %}{% if vals|length > 1 %}{% set lo = vals|min %}{% set hi = vals|max %}{% set span = (hi - lo) or 1 %}
+{% set n = values|length %}{% set ns = namespace(d="", last="") %}
+{% for v in values %}{% if v is not none %}{% set x = (loop.index0 * 200 / (n - 1))|round(1) %}{% set y = (40 - (v - lo) / span * 34)|round(1) %}{% set ns.d = ns.d ~ ("M" if not ns.d else "L") ~ x ~ " " ~ y %}{% set ns.last = x ~ "," ~ y %}{% endif %}{% endfor %}
+{% set col = 'var(--chart-3)' if tone == 'bad' else ('var(--good)' if tone == 'good' else 'var(--accent)') %}
+<svg class="sk" viewBox="0 0 200 44" preserveAspectRatio="none" aria-hidden="true"><path d="{{ ns.d }}" fill="none" stroke="{{ col }}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="{{ ns.last.split(',')[0] }}" cy="{{ ns.last.split(',')[1] }}" r="3" fill="{{ col }}" vector-effect="non-scaling-stroke"/></svg>
+{% endif %}
+{%- endmacro %}
+
 {% macro sprite() %}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-plan" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h4"/></symbol>
@@ -70,6 +80,13 @@
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="i-rupee" viewBox="0 0 24 24"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3c6.67 0 6.67-10 0-10"/></symbol>
+  <symbol id="i-ask" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12Z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" stroke-width="2.6"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10a7 7 0 0 1-14 0M12 17v5"/></symbol>
+  <symbol id="i-thumb-up" viewBox="0 0 24 24"><path d="M7 10v11M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.6l-2.3 7A2 2 0 0 1 17.5 21H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z"/></symbol>
+  <symbol id="i-thumb-down" viewBox="0 0 24 24"><path d="M17 14V3M9 18.1 10 14H4.2a2 2 0 0 1-1.9-2.6l2.3-7A2 2 0 0 1 6.5 3H20a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-2.8a2 2 0 0 0-1.8 1.1L12 22a3.1 3.1 0 0 1-3-3.9Z"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.4 3.6a2 2 0 0 1 2.9 2.9L7 18.8 3 20l1.2-4Z"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
   <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
 </svg>
 {% endmacro %}

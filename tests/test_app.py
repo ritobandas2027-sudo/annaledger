@@ -138,3 +138,42 @@ def test_indian_number_format():
     from app.ui import group_in
 
     assert group_in(1234567) == "12,34,567" and group_in(950) == "950" and group_in(123456.78, 1) == "1,23,456.8"
+
+
+def test_ask_answers_from_kitchen_data(client):
+    assert client.get("/ask").status_code == 200
+    assert client.get("/ask?q=waste").status_code == 200
+    cases = {
+        "Why is our paneer bill up?": "cost",
+        "why are costs up": "cost",
+        "How much should we cook tomorrow?": "plan",
+        "kal kitna dal makhani banana hai": "plan",
+        "What did we waste this week?": "waste",
+        "How accurate was the forecast?": "accuracy",
+        "What should I order tomorrow?": "buy",
+        "Where is stock going missing?": "stock",
+        "Where can we save money?": "ideas",
+        "how are sales this week": "sales",
+        "what's the weather on mars": "unknown",
+    }
+    for q, topic in cases.items():
+        r = client.post("/api/ask", json={"q": q})
+        assert r.status_code == 200, q
+        a = r.json()
+        assert a["topic"] == topic, (q, a["topic"])
+        assert a["blocks"] and a["title"]
+        for b in a["blocks"]:
+            assert b["type"] in {"text", "kpis", "chart", "list", "choice", "draft"}
+            if b["type"] == "chart":
+                assert len(b["labels"]) == len(b["series"][0]["data"])
+    paneer = client.post("/api/ask", json={"q": "Why is our paneer bill up?"}).json()
+    assert paneer["read"]["sources"] and 0.5 <= paneer["read"]["confidence"] <= 0.97
+    assert any(b["type"] == "kpis" for b in paneer["blocks"])
+    buy = client.post("/api/ask", json={"q": "What should I order tomorrow?"}).json()
+    draft = next(b for b in buy["blocks"] if b["type"] == "draft")
+    assert draft["share"].startswith("https://wa.me/?text=")
+
+
+def test_plan_shows_the_brief(client):
+    html = client.get("/").text
+    assert "While you were closing" in html and "/ask?q=" in html

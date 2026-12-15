@@ -4,6 +4,7 @@
 <header class="page-head"><div><h1>More <span class="hi" lang="hi">और</span></h1><p class="lead">Set up the kitchen and get data in.</p></div></header>
 <nav class="card flush" aria-label="Setup">
   <ul class="list">
+    <li><a class="row-link" href="/inventory"><span class="tile">{{ ui.icon('box') }}</span><span class="grow"><b>Stock <span class="hi" lang="hi">स्टॉक</span></b><span>Tonight's count, and what went missing</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>
     <li><a class="row-link" href="/inbox"><span class="tile">{{ ui.icon('inbox') }}</span><span class="grow"><b>Data</b><span>Upload sales, recipes, bills and stock{% if inbox_pending %} · <b style="display:inline;color:var(--accent-ink)">{{ inbox_pending }} to confirm</b>{% endif %}</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>
     <li><a class="row-link" href="/menu"><span class="tile">{{ ui.icon('book') }}</span><span class="grow"><b>Menu and recipes</b><span>Dishes, grams per portion, food cost</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>
     <li><a class="row-link" href="/sources"><span class="tile">{{ ui.icon('sliders') }}</span><span class="grow"><b>Settings and sources</b><span>Buffer, WhatsApp, mandi, weather, holidays</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>

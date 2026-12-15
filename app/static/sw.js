@@ -1,7 +1,8 @@
 // Offline support: pages are fetched from the network first and the last good copy is kept,
 // so tonight's plan, buy list and stock count stay readable if the kitchen Wi-Fi drops.
 const VERSION = "annaledger-__VERSION__";
-const SHELL = ["/static/style.css?v=__VERSION__", "/static/app.js?v=__VERSION__", "/static/charts.js?v=__VERSION__",
+const SHELL = ["/static/style.css?v=__VERSION__", "/static/app.js?v=__VERSION__", "/static/charts.js?v=__VERSION__", "/static/ask.js?v=__VERSION__",
+  "/static/fonts/tenor-sans-latin.woff2",
   "/static/chart.umd.js", "/static/fonts/manrope-latin.woff2", "/static/icon.svg", "/offline"];
 const PAGES = ["/", "/buy", "/inventory", "/insights", "/more"];
 
