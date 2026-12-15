@@ -1,0 +1,4 @@
+Manrope (c) The Manrope Project Authors, and Noto Sans Devanagari (c) Google LLC.
+Both are licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org
+Files are the latin (Manrope) and devanagari (Noto Sans Devanagari, also carries the ₹ sign)
+subsets served by Google Fonts, bundled so the app works offline and on slow kitchen Wi-Fi.

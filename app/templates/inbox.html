@@ -1,61 +1,159 @@
 {% extends "base.html" %}
-{% block title %}Data inbox{% endblock %}
+{% block title %}Data{% endblock %}
 {% block content %}
-<h1>Data inbox</h1>
-<p class="sub">Upload kitchen data, confirm bills, and review smart-bin labels. Nothing from a bill reaches the ledger until it is confirmed.</p>
-<div class="grid g2">
-  <div class="card">
-    <h2>Upload CSV or Excel</h2>
-    <form method="post" action="/inbox/upload" enctype="multipart/form-data" class="row">
-      <select name="kind">{% for k in kinds %}<option value="{{ k }}">{{ k | title }}</option>{% endfor %}</select>
-      <input type="file" name="file" accept=".csv,.xlsx,.xls" required>
-      <button class="btn">Upload</button>
-    </form>
-    <table style="margin-top:10px">{% for k, spec in kinds.items() %}
-      <tr><td><b>{{ k | title }}</b></td><td class="muted">{{ spec.help }}<br><code>{{ spec.required | join(', ') }}</code>{% if spec.optional %} <span class="range">+ {{ spec.optional | join(', ') }}</span>{% endif %}</td>
-        <td class="n"><a href="/inbox/template/{{ k }}.csv">template</a></td></tr>{% endfor %}</table>
+<header class="page-head">
+  <div>
+    <h1>Data <span class="hi" lang="hi">डेटा</span></h1>
+    <p class="lead">Everything the forecast learns from. Upload kitchen files, confirm bills, and check what the smart bin saw. Nothing from a bill counts until someone confirms it.</p>
   </div>
-  <div class="card">
-    <h2>Bill photo or PDF</h2>
-    <p class="muted">{% if llm %}Claude reads the bill into lines for you to confirm. Needs Anthropic credentials (<code>ant auth login</code> or <code>ANTHROPIC_API_KEY</code>).{% else %}LLM reading is off; add the lines by hand after uploading.{% endif %}</p>
-    <form method="post" action="/inbox/bill" enctype="multipart/form-data" class="row">
-      <input type="file" name="file" accept="image/*,.pdf" required><button class="btn">Upload bill</button></form>
-    <table style="margin-top:10px">{% for b in bills %}<tr><td>#{{ b.id }} {{ b.received_at.strftime('%d %b %H:%M') }}</td><td>{{ b.supplier }}</td>
-      <td><span class="pill {{ 'ok' if b.status in ('parsed','confirmed') else 'warn' if b.status == 'pending' else 'bad' }}">{{ b.status }}</span></td><td class="muted">{{ b.message }}</td></tr>
-      {% if b.status in ('pending', 'failed') %}<tr><td colspan="4"><form method="post" action="/inbox/bill/{{ b.id }}/line" class="row">
-        <select name="ingredient_id">{% for i in ingredients %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select>
-        <input class="num" name="qty" type="number" step="0.01" placeholder="qty" required><input class="num" name="unit_price" type="number" step="0.01" placeholder="₹/unit" required>
-        <input type="date" name="d" value="{{ today }}"><button class="btn small">Add line</button></form></td></tr>{% endif %}
-    {% endfor %}</table>
+</header>
+
+<nav class="segmented" aria-label="Jump to">
+  <a href="#upload">{{ ui.icon('upload', 'sm') }}Upload</a>
+  <a href="#bills">{{ ui.icon('file', 'sm') }}Bills{% if pending %} <span class="chip warn">{{ pending|length }}</span>{% endif %}</a>
+  <a href="#bin">{{ ui.icon('camera', 'sm') }}Bin labels{% if to_review %} <span class="chip">{{ to_review|length }}</span>{% endif %}</a>
+  <a href="#history">{{ ui.icon('clock', 'sm') }}History</a>
+</nav>
+
+{# ---------------------------------------------------------------- upload #}
+<section class="card" id="upload" aria-labelledby="h-up" style="scroll-margin-top:16px">
+  <div class="card-head"><div><h2 id="h-up">Upload a file</h2><p>CSV or Excel. You'll check the columns before anything is saved.</p></div></div>
+  <ol class="steps" aria-label="Steps"><li aria-current="step">Choose file</li><li>Check columns</li><li>Import</li></ol>
+  <form method="post" action="/inbox/preview" enctype="multipart/form-data" class="stack">
+    <fieldset>
+      <legend>What's in the file?</legend>
+      <div class="kind-grid">
+        {% for k, spec in kinds.items() %}
+        <div class="kind"><input type="radio" name="kind" id="kind-{{ k }}" value="{{ k }}" {{ 'checked' if loop.first }} required>
+          <label for="kind-{{ k }}">{{ k|capitalize }}<span>{{ kind_hints.get(k, '') }}</span></label></div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <label class="dropzone" data-dropzone data-autosubmit>
+      <span class="big">{{ ui.icon('upload') }}</span>
+      <strong>Drop a file here, or tap to choose</strong>
+      <span class="small muted" data-file-name>.csv, .xlsx or .xls · column names don't have to match exactly</span>
+      <input type="file" name="file" accept=".csv,.xlsx,.xls" required aria-label="Choose a CSV or Excel file">
+    </label>
+    <noscript><button class="btn primary">Check the file</button></noscript>
+  </form>
+  <details class="mt-4">
+    <summary class="small" style="cursor:pointer;font-weight:700;color:var(--primary);min-height:32px;display:flex;align-items:center">Templates and required columns</summary>
+    <div class="table-wrap mt-2"><table class="table-stack">
+      <thead><tr><th scope="col">Type</th><th scope="col">Needs these columns</th><th scope="col"><span class="sr-only">Template</span></th></tr></thead><tbody>
+      {% for k, spec in kinds.items() %}<tr><td class="lead" data-label="Type">{{ k|capitalize }}<span class="sub">{{ spec.help }}</span></td>
+        <td data-label="Columns"><code>{{ spec.required | join('</code> <code>') | safe }}</code>{% if spec.optional %}<span class="sub">optional: {{ spec.optional | join(', ') }}</span>{% endif %}</td>
+        <td class="n" data-label=""><a class="btn sm" href="/inbox/template/{{ k }}.csv">{{ ui.icon('download', 'sm') }}Template</a></td></tr>{% endfor %}
+      </tbody></table></div>
+    <p class="small muted mt-3">Setting up a new cafe? Upload in this order: menu, ingredients, recipes, sales history, production history, then purchases and stock.</p>
+  </details>
+</section>
+
+{# ---------------------------------------------------------------- bills #}
+<section class="section" id="bills" aria-labelledby="h-bills" style="scroll-margin-top:16px">
+  <div class="section-head"><h2 id="h-bills">Bills</h2><span class="count">{% if pending %}{{ pending|length }} lines to confirm{% else %}all confirmed{% endif %}</span></div>
+  <div class="grid md-2">
+    <div class="card">
+      <form method="post" action="/inbox/bill" enctype="multipart/form-data">
+        <label class="dropzone" data-dropzone data-autosubmit style="min-height:150px">
+          <span class="big">{{ ui.icon('camera') }}</span>
+          <strong>Photo or PDF of a bill</strong>
+          <span class="small muted" data-file-name>{% if llm %}Claude reads it into lines for you to confirm{% else %}Bill reading is off: add the lines by hand after uploading{% endif %}</span>
+          <input type="file" name="file" accept="image/*,.pdf" capture="environment" required aria-label="Upload a bill photo or PDF">
+        </label>
+        <noscript><button class="btn primary mt-3">Upload bill</button></noscript>
+      </form>
+      {% if bills %}
+      <ul class="list mt-4" style="margin:var(--s4) calc(-1 * var(--s4)) calc(-1 * var(--s4))">
+        {% for b in bills %}
+        <li class="row-item" style="flex-wrap:wrap">
+          <span class="status-dot {{ 'ok' if b.status in ('parsed','confirmed') else 'warn' if b.status == 'pending' else 'bad' }}" aria-hidden="true"></span>
+          <span class="grow"><b>{{ b.supplier or 'Bill #' ~ b.id }}</b> <span class="xs muted">{{ b.received_at.strftime('%d %b, %I:%M %p') }} · {{ b.status }}</span>
+            {% if b.message %}<span class="xs muted" style="display:block">{{ b.message }}</span>{% endif %}</span>
+          {% if b.status in ('pending', 'failed') %}
+          <form method="post" action="/inbox/bill/{{ b.id }}/line" class="inline-form" style="width:100%">
+            <div class="field"><label class="xs" for="bi-{{ b.id }}">Ingredient</label><select id="bi-{{ b.id }}" class="select sm" name="ingredient_id">{% for i in ingredients %}<option value="{{ i.id }}">{{ i.name }}</option>{% endfor %}</select></div>
+            <div class="field" style="flex:0 1 90px"><label class="xs" for="bq-{{ b.id }}">Qty</label><input id="bq-{{ b.id }}" class="input sm num-in" name="qty" type="number" step="0.01" required></div>
+            <div class="field" style="flex:0 1 90px"><label class="xs" for="bp-{{ b.id }}">₹ / unit</label><input id="bp-{{ b.id }}" class="input sm num-in" name="unit_price" type="number" step="0.01" required></div>
+            <input type="hidden" name="d" value="{{ today }}"><button class="btn sm">Add line</button>
+          </form>{% endif %}
+        </li>{% endfor %}
+      </ul>{% endif %}
+    </div>
+
+    <div class="card flush">
+      <div class="card-head"><div><h3>Waiting for confirmation</h3><p>Check the ingredient, quantity and price, then confirm.</p></div></div>
+      {% if pending %}
+      <ul class="list">
+      {% for p in pending %}
+        <li class="row-item" style="display:block">
+          <form method="post" action="/inbox/purchase/{{ p.id }}/confirm" class="stack" style="gap:var(--s2)">
+            <div class="spread"><b>“{{ p.raw_name }}”</b><span class="xs muted">{{ p.date | dmy }}{% if p.supplier %} · {{ p.supplier }}{% endif %}</span></div>
+            <div class="inline-form">
+              <div class="field" style="flex:2 1 160px"><label class="xs" for="pi-{{ p.id }}">Ingredient</label>
+                <select id="pi-{{ p.id }}" class="select sm" name="ingredient_id" {% if not p.ingredient_id %}aria-invalid="true"{% endif %}><option value="">Pick one…</option>{% for i in ingredients %}<option value="{{ i.id }}" {{ 'selected' if i.id == p.ingredient_id }}>{{ i.name }} ({{ i.unit }})</option>{% endfor %}</select></div>
+              <div class="field" style="flex:1 1 80px"><label class="xs" for="pq-{{ p.id }}">Qty</label><input id="pq-{{ p.id }}" class="input sm num-in" name="qty" type="number" step="0.01" value="{{ p.qty }}"></div>
+              <div class="field" style="flex:1 1 80px"><label class="xs" for="pp-{{ p.id }}">₹ / unit</label><input id="pp-{{ p.id }}" class="input sm num-in" name="unit_price" type="number" step="0.01" value="{{ p.unit_price }}"></div>
+            </div>
+            <div class="form-actions"><button class="btn primary sm">{{ ui.icon('check', 'sm') }}Confirm</button>
+              <button class="btn ghost sm danger" formaction="/inbox/purchase/{{ p.id }}/reject" formnovalidate>Remove</button></div>
+          </form>
+        </li>
+      {% endfor %}
+      </ul>
+      {% else %}{{ ui.empty('check', "All caught up", "Lines read from bills wait here until someone confirms them.") }}{% endif %}
+    </div>
   </div>
-</div>
+</section>
 
-<div class="card tight" style="margin-top:14px"><h2>Purchases waiting for confirmation</h2>
-  <table><tr><th>Date</th><th>As written</th><th>Ingredient</th><th class="n">Qty</th><th class="n">₹ / unit</th><th></th></tr>
-  {% for p in pending %}<tr><form method="post" action="/inbox/purchase/{{ p.id }}/confirm">
-    <td>{{ p.date | dmy }}</td><td>{{ p.raw_name }} <span class="range">{{ p.supplier }}</span></td>
-    <td><select name="ingredient_id"><option value="">pick…</option>{% for i in ingredients %}<option value="{{ i.id }}" {{ 'selected' if i.id == p.ingredient_id }}>{{ i.name }} ({{ i.unit }})</option>{% endfor %}</select></td>
-    <td class="n"><input class="num" name="qty" type="number" step="0.01" value="{{ p.qty }}"></td>
-    <td class="n"><input class="num" name="unit_price" type="number" step="0.01" value="{{ p.unit_price }}"></td>
-    <td class="n"><button class="btn small">Confirm</button></form>
-      <form method="post" action="/inbox/purchase/{{ p.id }}/reject" style="display:inline"><button class="btn small ghost">Remove</button></form></td></tr>
-  {% else %}<tr><td class="muted" colspan="6">Nothing waiting.</td></tr>{% endfor %}</table></div>
+{# ---------------------------------------------------------------- bin #}
+<section class="section" id="bin" aria-labelledby="h-bin" style="scroll-margin-top:16px">
+  <div class="section-head"><h2 id="h-bin">Bin labels to check</h2><span class="count">least sure first</span></div>
+  <div class="card flush">
+    {% if to_review %}
+    <table class="table-stack"><thead><tr><th scope="col">When</th><th scope="col">The bin thought</th><th class="n" scope="col">Sure</th><th class="n" scope="col">Weight</th><th scope="col">Correct dish</th></tr></thead><tbody>
+    {% for e in to_review %}<tr>
+      <td class="lead" data-label="When">{{ e.ts.strftime('%d %b, %I:%M %p') }}</td>
+      <td data-label="The bin thought">{{ e.dish_guess or 'Not recognised' }}</td>
+      <td class="n" data-label="Sure"><span class="chip {{ 'bad' if (e.confidence or 0) < 0.5 else 'warn' }}">{{ e.confidence|pct }}</span></td>
+      <td class="n" data-label="Weight">{{ e.grams|num }} g</td>
+      <td data-label="Correct dish"><form method="post" action="/inbox/bin/{{ e.id }}/review" class="row" style="flex-wrap:nowrap">
+        <label class="sr-only" for="bl-{{ e.id }}">Correct dish</label>
+        <select id="bl-{{ e.id }}" class="select sm" name="dish_id" style="min-width:150px"><option value="">Unknown or mixed</option>
+          {% for d in dishes %}<option value="{{ d.id }}" {{ 'selected' if d.name == e.dish_guess }}>{{ d.name }}</option>{% endfor %}</select>
+        <button class="btn sm">Save</button></form></td></tr>{% endfor %}
+    </tbody></table>
+    {% else %}{{ ui.empty('camera', "Nothing to check", "When the smart bin isn't sure what it saw, the throw shows up here for a quick check.") }}{% endif %}
+  </div>
+  <details class="card mt-3">
+    <summary class="small" style="cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:center">Connecting the smart bin</summary>
+    <p class="small mt-2">The bin's software sends one event per throw to <code>POST /api/bin/events</code> with the bin id, time, weight before and after, the source (plate, kitchen or washing), and optionally the dish it saw and how sure it was. Events count towards waste and the forecast as soon as they arrive.</p>
+  </details>
+</section>
 
-<div class="grid g2" style="margin-top:14px">
-  <div class="card tight"><h2>Bin labels to review (lowest confidence first)</h2>
-    <table><tr><th>Time</th><th>Bin guess</th><th class="n">Conf.</th><th class="n">g</th><th>Correct dish</th></tr>
-    {% for e in to_review %}<tr><td>{{ e.ts.strftime('%d %b %H:%M') }}</td><td>{{ e.dish_guess }}</td><td class="n">{{ e.confidence|pct }}</td><td class="n">{{ e.grams|num }}</td>
-      <td><form method="post" action="/inbox/bin/{{ e.id }}/review" class="row"><select name="dish_id"><option value="">unknown or mixed</option>
-        {% for d in dishes %}<option value="{{ d.id }}" {{ 'selected' if d.name == e.dish_guess }}>{{ d.name }}</option>{% endfor %}</select><button class="btn small">Save</button></form></td></tr>
-    {% else %}<tr><td class="muted" colspan="5">No labels to review.</td></tr>{% endfor %}</table></div>
-  <div class="card tight"><h2>Recent uploads</h2>
-    <table><tr><th>File</th><th>Type</th><th>Status</th><th class="n">Rows</th></tr>
-    {% for u in uploads %}<tr><td>{{ u.filename }}<div class="range">{{ u.created_at.strftime('%d %b %H:%M') }}</div></td><td>{{ u.kind }}</td>
-      <td><span class="pill {{ 'ok' if u.status == 'ok' else 'warn' if u.status == 'partial' else 'bad' }}">{{ u.status }}</span></td>
-      <td class="n">{{ u.rows_ok }} ok, {{ u.rows_failed }} failed{% if u.errors %}<details><summary>errors</summary><div class="range" style="text-align:left">{{ u.errors | join('<br>') | safe }}</div></details>{% endif %}</td></tr>
-    {% else %}<tr><td class="muted" colspan="4">No uploads yet.</td></tr>{% endfor %}</table>
-    <h2 style="margin-top:12px">WhatsApp replies</h2>
-    <table>{% for m in inbound %}<tr><td>{{ m.created_at.strftime('%d %b %H:%M') }}</td><td>{{ m.to }}</td><td>{{ m.body }}</td></tr>
-    {% else %}<tr><td class="muted">No replies yet.</td></tr>{% endfor %}</table></div>
-</div>
+{# ---------------------------------------------------------------- history #}
+<section class="section" id="history" aria-labelledby="h-hist" style="scroll-margin-top:16px">
+  <div class="section-head"><h2 id="h-hist">Recent uploads</h2></div>
+  <div class="grid md-2">
+    <div class="card flush">
+      {% if uploads %}
+      <ul class="list">
+      {% for u in uploads %}<li class="row-item" style="display:block">
+        <div class="spread"><span><span class="status-dot {{ 'ok' if u.status == 'ok' else 'warn' if u.status == 'partial' else 'bad' }}" aria-hidden="true"></span>
+          <b style="margin-left:6px">{{ u.filename }}</b></span><span class="xs muted">{{ u.kind|capitalize }} · {{ u.created_at.strftime('%d %b, %I:%M %p') }}</span></div>
+        <div class="small mt-2">{{ u.rows_ok|num }} rows saved{% if u.rows_failed %}, <b style="color:var(--danger)">{{ u.rows_failed }} need fixing</b>{% endif %}</div>
+        {% if u.errors %}<details class="mt-2"><summary class="small" style="cursor:pointer;color:var(--primary);font-weight:700">See what to fix</summary>
+          <ul class="errors mt-2" style="margin:0 calc(-1 * var(--s4))">{% for e in u.errors[:20] %}<li>{{ ui.icon('alert') }}<span>{{ e|capitalize }}</span></li>{% endfor %}</ul></details>{% endif %}
+      </li>{% endfor %}
+      </ul>
+      {% else %}{{ ui.empty('file', "No uploads yet", "Files you upload are listed here with any rows that need fixing.") }}{% endif %}
+    </div>
+    <div class="card flush">
+      <div class="card-head"><div><h3>WhatsApp replies</h3><p>What the manager sent back</p></div></div>
+      {% if inbound %}
+      <ul class="list">{% for m in inbound %}<li class="row-item"><span class="grow"><b>{{ m.body }}</b><span class="xs muted" style="display:block">{{ m.to }} · {{ m.created_at.strftime('%d %b, %I:%M %p') }}</span></span></li>{% endfor %}</ul>
+      {% else %}{{ ui.empty('whatsapp', "No replies yet", "When the manager replies OK or changes a dish on WhatsApp, it shows here.") }}{% endif %}
+    </div>
+  </div>
+</section>
 {% endblock %}

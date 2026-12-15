@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Offline{% endblock %}
+{% block content %}
+<div class="card mt-5">{{ ui.empty('wifi-off', "You're offline", "This page hasn't been saved on this phone yet. Open the plan, buy list or stock pages once while online and they'll work offline after that.", "/", "Try the plan") }}</div>
+{% endblock %}

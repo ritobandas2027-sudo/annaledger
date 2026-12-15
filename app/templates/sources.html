@@ -1,67 +1,121 @@
 {% extends "base.html" %}
-{% block title %}Sources and settings{% endblock %}
+{% block title %}Settings and sources{% endblock %}
 {% block content %}
-<div class="spread"><div><h1>Sources and settings</h1>
-  <p class="sub">Public data the app fetches by itself, its status, and the kitchen's settings. Season now: {{ season }}.</p></div>
-  <form method="post" action="/sources/refresh/all"><button class="btn">Refresh all sources</button></form></div>
-<div class="grid g3">
-  {% for name, s in status.items() %}<div class="card">
-    <div class="spread"><h2 style="margin:0">{{ {'mandi':'Mandi prices','weather':'Weather','holidays':'Holidays and calendar'}[name] }}</h2>
-      {% if s.last %}<span class="pill {{ 'ok' if s.last.status == 'ok' else 'warn' if s.last.status == 'fallback' else 'bad' }}">{{ s.last.status }}</span>{% else %}<span class="pill">never run</span>{% endif %}</div>
-    <p class="muted">{% if s.last %}Last run {{ s.last.ran_at.strftime('%d %b %H:%M') }} UTC{% if s.last.adapter %} via {{ s.last.adapter }}{% endif %}.{% endif %}
-      {% if s.last_ok %} Last success {{ s.last_ok.ran_at.strftime('%d %b %H:%M') }} ({{ s.last_ok.adapter }}).{% endif %}</p>
-    {% if s.last %}<p class="range">{{ s.last.message }}</p>{% endif %}
-    <form method="post" action="/sources/refresh/{{ name }}"><button class="btn small ghost">Refresh now</button></form>
-  </div>{% endfor %}
-</div>
-<div class="card" style="margin-top:14px"><h2>Keys and delivery</h2>
-  <div class="row">
-    <span class="pill {{ 'ok' if keys.data_gov else 'warn' }}">data.gov.in key {{ 'set' if keys.data_gov else 'missing: using scrapers' }}</span>
-    <span class="pill {{ 'ok' if keys.calendarific else 'warn' }}">Calendarific key {{ 'set' if keys.calendarific else 'missing: built-in holidays' }}</span>
-    <span class="pill ok">Open-Meteo: no key needed</span>
-    <span class="pill {{ 'ok' if keys.llm else 'warn' }}">Bill reading {{ 'on' if keys.llm else 'off' }}</span>
-    <span class="pill {{ 'ok' if keys.whatsapp != 'log' else 'warn' }}">WhatsApp: {{ keys.whatsapp }}</span>
-  </div>
-  <p class="muted">Keys go in <code>.env</code> (see <code>.env.example</code>). The scheduler fetches weather every 6 hours, mandi prices from 8 pm (retried hourly), holidays monthly, builds the plan at the nightly run time and sends WhatsApp at the send time.</p></div>
-
-<div class="grid g2" style="margin-top:14px">
-  <div class="card"><h2>Kitchen settings</h2>
-    <form method="post" action="/settings" class="kv">
-      <label>Kitchen name</label><input name="kitchen_name" value="{{ settings.kitchen_name }}">
-      <label>Safety buffer (%)</label><input name="buffer_pct" type="number" step="1" value="{{ settings.buffer_pct }}">
-      <label>Who approves the plan</label><input name="approver_role" value="{{ settings.approver_role }}">
-      <label>Forecast unit</label><select name="forecast_unit"><option value="portions" selected>Portions (with batch kg)</option></select>
-      <label>Latitude, longitude</label><div class="row"><input name="latitude" value="{{ settings.latitude }}" style="width:110px"><input name="longitude" value="{{ settings.longitude }}" style="width:110px"></div>
-      <label>Holiday location</label><input name="calendarific_location" value="{{ settings.calendarific_location }}">
-      <label>Mandi states</label><input name="mandi_states" value="{{ settings.mandi_states }}">
-      <label>Mandi markets</label><input name="mandi_markets" value="{{ settings.mandi_markets }}">
-      <label>Wholesale markup on mandi</label><input name="mandi_markup" type="number" step="0.01" value="{{ settings.get('mandi_markup', '1.35') }}">
-      <label>Price stale after (days)</label><input name="price_stale_days" type="number" value="{{ settings.price_stale_days }}">
-      <label>Nightly run (IST)</label><input name="nightly_run_time" value="{{ settings.nightly_run_time }}" style="width:90px">
-      <label>WhatsApp send (IST)</label><input name="whatsapp_send_time" value="{{ settings.whatsapp_send_time }}" style="width:90px">
-      <label>WhatsApp language</label><select name="whatsapp_language"><option value="en" {{ 'selected' if settings.whatsapp_language == 'en' }}>English</option><option value="hi" {{ 'selected' if settings.whatsapp_language == 'hi' }}>Hindi</option></select>
-      <label>Manager's WhatsApp number</label><input name="manager_phone" value="{{ settings.manager_phone }}" placeholder="91XXXXXXXXXX">
-      <span></span><div><button class="btn">Save settings</button></div>
-    </form></div>
+{% set names = {'mandi': ('Mandi prices', 'tag', 'data.gov.in, then Agmarknet and eNAM'), 'weather': ('Weather', 'rain', 'Open-Meteo'), 'holidays': ('Holidays and festivals', 'calendar', 'Calendarific, then a built-in table')} %}
+<header class="page-head">
   <div>
-    <div class="card tight"><h2>Upcoming holidays, fasting days and manual days</h2>
-      <table>{% for c in cal %}<tr><td>{{ c.date | dmy }}</td><td>{{ c.holiday_name or c.fasting_name }}</td><td>{{ 'closed' if not c.office_open else (c.headcount_pct|int) ~ '%' }}</td><td class="range">{{ c.source }}</td></tr>
-      {% else %}<tr><td class="muted">None in the next 45 days.</td></tr>{% endfor %}</table>
-      <form method="post" action="/sources/day" class="row" style="padding:12px 16px">
-        <input type="date" name="d" required><input name="name" placeholder="name (optional)" style="width:150px">
-        <input class="num" name="headcount" type="number" placeholder="headcount %"><label><input type="checkbox" name="closed"> closed</label>
-        <button class="btn small">Add day</button></form></div>
-    <div class="card tight" style="margin-top:14px"><h2>Weather</h2>
-      <table><tr><th>Date</th><th class="n">Max °C</th><th class="n">Min °C</th><th class="n">Rain mm</th><th>Source</th></tr>
-      {% for w in wx %}<tr><td>{{ w.date | dmy }}</td><td class="n">{{ w.tmax|num(1) }}</td><td class="n">{{ w.tmin|num(1) }}</td><td class="n">{{ w.rain_mm|num(1) }}</td><td class="range">{{ w.source }}{{ ' (forecast)' if w.is_forecast }}</td></tr>{% endfor %}</table></div>
+    <h1>Settings and sources <span class="hi" lang="hi">सेटिंग</span></h1>
+    <p class="lead">Outside data AnnaLedger fetches by itself, and how this kitchen plans. Season now: {{ season }}.</p>
   </div>
+  <div class="actions"><form method="post" action="/sources/refresh/all"><button class="btn">{{ ui.icon('refresh') }}<span class="spinner" aria-hidden="true"></span>Refresh all</button></form></div>
+</header>
+
+<section aria-labelledby="h-src">
+  <h2 id="h-src" class="sr-only">Data sources</h2>
+  <div class="grid md-3">
+  {% for name, s in status.items() %}{% set n = names[name] %}
+    {% set st = s.last.status if s.last else 'never' %}
+    <article class="card stack" style="gap:var(--s3)">
+      <div class="spread"><h3 class="row">{{ ui.icon(n[1]) }}{{ n[0] }}</h3>
+        <span class="chip {{ 'ok' if st == 'ok' else 'warn' if st == 'fallback' else 'bad' if st != 'never' else '' }}">{{ {'ok': 'Working', 'fallback': 'Using backup', 'never': 'Not run yet'}.get(st, 'Failed') }}</span></div>
+      <p class="small muted">{{ n[2] }}</p>
+      <dl class="kv">
+        <dt>Last run</dt><dd>{{ s.last.ran_at.strftime('%d %b, %H:%M') ~ ' UTC' if s.last else '–' }}</dd>
+        <dt>Last success</dt><dd>{{ s.last_ok.ran_at.strftime('%d %b, %H:%M') ~ ' UTC' if s.last_ok else '–' }}</dd>
+      </dl>
+      {% if s.last and s.last.message %}<p class="xs muted">{{ s.last.message }}</p>{% endif %}
+      <form method="post" action="/sources/refresh/{{ name }}" style="margin-top:auto"><button class="btn sm">{{ ui.icon('refresh', 'sm') }}<span class="spinner" aria-hidden="true"></span>Refresh now</button></form>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+
+<section class="card mt-4" aria-labelledby="h-keys">
+  <div class="card-head"><div><h2 id="h-keys">Connections</h2><p>Keys go in the server's <code>.env</code> file (see <code>.env.example</code>).</p></div></div>
+  <ul class="list" style="margin:0 calc(-1 * var(--s4)) calc(-1 * var(--s4))">
+    {% for ok, label, detail in [
+      (keys.data_gov, 'data.gov.in key', 'Set' if keys.data_gov else 'Missing: using the Agmarknet and eNAM scrapers'),
+      (keys.calendarific, 'Calendarific key', 'Set' if keys.calendarific else 'Missing: using the built-in holiday table'),
+      (true, 'Open-Meteo weather', 'No key needed'),
+      (keys.llm, 'Bill reading with Claude', 'On' if keys.llm else 'Off: bills are entered by hand'),
+      (keys.whatsapp != 'log', 'WhatsApp', 'Sending through ' ~ keys.whatsapp if keys.whatsapp != 'log' else 'Not connected: messages are kept in the app')] %}
+    <li class="row-item" style="min-height:52px"><span class="status-dot {{ 'ok' if ok else 'warn' }}" aria-hidden="true"></span><span class="grow"><b>{{ label }}</b><span class="small {{ 'muted' if ok }}" style="display:block">{{ detail }}</span></span></li>
+    {% endfor %}
+  </ul>
+</section>
+
+<div class="grid lg-side mt-4">
+  <section class="card" aria-labelledby="h-set">
+    <div class="card-head"><div><h2 id="h-set">Kitchen settings</h2><p>Changing the buffer rebuilds tonight's draft plan.</p></div></div>
+    <form method="post" action="/settings" class="form-grid cols-2">
+      <div class="field span-2"><label for="s-name">Kitchen name</label><input id="s-name" class="input" name="kitchen_name" value="{{ settings.kitchen_name }}"></div>
+      <div class="field"><label for="s-buf">Safety buffer (%)</label><input id="s-buf" class="input num-in" name="buffer_pct" type="number" step="1" min="0" max="50" value="{{ settings.buffer_pct }}" inputmode="numeric" aria-describedby="s-buf-h"><span class="hint" id="s-buf-h">Extra on top of the forecast so you rarely run out</span></div>
+      <div class="field"><label for="s-appr">Who approves the plan</label><input id="s-appr" class="input" name="approver_role" value="{{ settings.approver_role }}"></div>
+      <div class="field"><label for="s-phone">Manager's WhatsApp number</label><input id="s-phone" class="input" name="manager_phone" value="{{ settings.manager_phone }}" placeholder="91XXXXXXXXXX" inputmode="tel" autocomplete="tel"></div>
+      <div class="field"><label for="s-lang">WhatsApp language</label><select id="s-lang" class="select" name="whatsapp_language"><option value="en" {{ 'selected' if settings.whatsapp_language == 'en' }}>English</option><option value="hi" {{ 'selected' if settings.whatsapp_language == 'hi' }}>हिन्दी (Hindi)</option></select></div>
+      <div class="field"><label for="s-run">Nightly plan (IST)</label><input id="s-run" class="input" name="nightly_run_time" type="time" value="{{ settings.nightly_run_time }}"></div>
+      <div class="field"><label for="s-send">WhatsApp send (IST)</label><input id="s-send" class="input" name="whatsapp_send_time" type="time" value="{{ settings.whatsapp_send_time }}"></div>
+      <input type="hidden" name="forecast_unit" value="portions">
+      <details class="span-2">
+        <summary class="small" style="cursor:pointer;font-weight:700;color:var(--primary);min-height:36px;display:flex;align-items:center">Location and market settings</summary>
+        <div class="form-grid cols-2 mt-3">
+          <div class="field"><label for="s-lat">Latitude</label><input id="s-lat" class="input" name="latitude" value="{{ settings.latitude }}" inputmode="decimal"></div>
+          <div class="field"><label for="s-lon">Longitude</label><input id="s-lon" class="input" name="longitude" value="{{ settings.longitude }}" inputmode="decimal"></div>
+          <div class="field"><label for="s-hol">Holiday location</label><input id="s-hol" class="input" name="calendarific_location" value="{{ settings.calendarific_location }}"></div>
+          <div class="field"><label for="s-states">Mandi states</label><input id="s-states" class="input" name="mandi_states" value="{{ settings.mandi_states }}"></div>
+          <div class="field"><label for="s-mkts">Mandi markets</label><input id="s-mkts" class="input" name="mandi_markets" value="{{ settings.mandi_markets }}"></div>
+          <div class="field"><label for="s-mark">Wholesale markup on mandi</label><input id="s-mark" class="input num-in" name="mandi_markup" type="number" step="0.01" value="{{ settings.get('mandi_markup', '1.35') }}" aria-describedby="s-mark-h"><span class="hint" id="s-mark-h">1.35 means you pay 35% over the mandi rate</span></div>
+          <div class="field"><label for="s-stale">Price is old after (days)</label><input id="s-stale" class="input num-in" name="price_stale_days" type="number" min="1" value="{{ settings.price_stale_days }}"></div>
+        </div>
+      </details>
+      <div class="form-actions span-2"><button class="btn primary">{{ ui.icon('check') }}<span class="spinner" aria-hidden="true"></span>Save settings</button></div>
+    </form>
+  </section>
+
+  <aside class="stack">
+    <section class="card flush" aria-labelledby="h-cal">
+      <div class="card-head"><div><h2 id="h-cal">Coming up</h2><p>Holidays, fasting and closures, next 45 days</p></div></div>
+      {% if cal %}
+      <ul class="list">{% for c in cal %}<li class="row-item" style="min-height:52px">
+        <span class="grow"><b>{{ c.holiday_name or c.fasting_name or 'Office day' }}</b><span class="xs muted" style="display:block">{{ c.date | dmy }} · {{ c.source }}</span></span>
+        <span class="chip {{ 'bad' if not c.office_open else 'warn' if c.headcount_pct < 80 else '' }}">{{ 'Closed' if not c.office_open else (c.headcount_pct|int) ~ '% in' }}</span></li>{% endfor %}</ul>
+      {% else %}{{ ui.empty('calendar', "Nothing special coming up", "No holidays, fasting days or closures in the next 45 days.") }}{% endif %}
+      <form method="post" action="/sources/day" class="stack" style="padding:var(--s4);border-top:1px solid var(--line);background:var(--surface-2);gap:var(--s3)">
+        <b class="small">Add a day the cafe knows about</b>
+        <div class="inline-form">
+          <div class="field" style="flex:1 1 130px"><label class="xs" for="c-d">Date</label><input id="c-d" class="input sm" type="date" name="d" required></div>
+          <div class="field" style="flex:2 1 150px"><label class="xs" for="c-n">What is it</label><input id="c-n" class="input sm" name="name" placeholder="e.g. Office offsite"></div>
+          <div class="field" style="flex:1 1 90px"><label class="xs" for="c-h">Headcount %</label><input id="c-h" class="input sm num-in" name="headcount" type="number" min="0" max="150" inputmode="numeric"></div>
+        </div>
+        <div class="spread"><label class="check"><input type="checkbox" name="closed">Cafe closed</label><button class="btn sm">Add day</button></div>
+      </form>
+    </section>
+
+    <section class="card flush" aria-labelledby="h-wx">
+      <div class="card-head"><div><h2 id="h-wx">Weather</h2><p>Recent days and the forecast</p></div></div>
+      <table><thead><tr><th scope="col">Day</th><th class="n" scope="col">High</th><th class="n" scope="col">Low</th><th class="n" scope="col">Rain, mm</th></tr></thead><tbody>
+      {% for w in wx %}<tr><td>{{ w.date | dmy }}{% if w.is_forecast %} <span class="chip" style="padding:0 6px">forecast</span>{% endif %}</td><td class="n">{{ w.tmax|num }}°</td><td class="n">{{ w.tmin|num }}°</td><td class="n">{{ w.rain_mm|num(1) }}</td></tr>
+      {% else %}<tr><td colspan="4" class="muted">No weather yet. Refresh the weather source.</td></tr>{% endfor %}</tbody></table>
+    </section>
+  </aside>
 </div>
-<div class="grid g2" style="margin-top:14px">
-  <div class="card tight"><h2>Mandi prices, {{ latest_mandi | dmy if latest_mandi else 'none yet' }} (₹ per quintal)</h2>
-    <table><tr><th>Commodity</th><th>Market</th><th class="n">Min</th><th class="n">Modal</th><th class="n">Max</th><th>Source</th></tr>
-    {% for m in mandi_rows %}<tr><td>{{ m.commodity }}</td><td>{{ m.market }}</td><td class="n">{{ m.min_price|num }}</td><td class="n">{{ m.modal_price|num }}</td><td class="n">{{ m.max_price|num }}</td><td class="range">{{ m.source }}</td></tr>{% endfor %}</table></div>
-  <div class="card tight"><h2>Run log</h2>
-    <table>{% for r in runs %}<tr><td>{{ r.ran_at.strftime('%d %b %H:%M') }}</td><td>{{ r.source }}</td><td><span class="pill {{ 'ok' if r.status == 'ok' else 'warn' if r.status == 'fallback' else 'bad' }}">{{ r.status }}</span></td><td class="range">{{ r.message }}</td></tr>
-    {% else %}<tr><td class="muted">No runs yet.</td></tr>{% endfor %}</table></div>
+
+<div class="grid md-2 mt-4">
+  <section class="card flush" aria-labelledby="h-mandi">
+    <div class="card-head"><div><h2 id="h-mandi">Mandi prices</h2><p>{{ latest_mandi | dmy if latest_mandi else 'None yet' }} · ₹ per quintal</p></div></div>
+    {% if mandi_rows %}
+    <div class="table-wrap" style="max-height:420px;overflow:auto" tabindex="0" role="region" aria-label="Scrollable table"><table class="table-stack"><thead><tr><th scope="col">Commodity</th><th scope="col">Market</th><th class="n" scope="col">Min</th><th class="n" scope="col">Modal</th><th class="n" scope="col">Max</th></tr></thead><tbody>
+    {% for m in mandi_rows %}<tr><td class="lead" data-label="Commodity">{{ m.commodity|capitalize }}<span class="sub">{{ m.source }}</span></td><td data-label="Market">{{ m.market }}</td><td class="n" data-label="Min">{{ m.min_price|num }}</td><td class="n" data-label="Modal"><b>{{ m.modal_price|num }}</b></td><td class="n" data-label="Max">{{ m.max_price|num }}</td></tr>{% endfor %}
+    </tbody></table></div>
+    {% else %}{{ ui.empty('tag', "No mandi prices yet", "Refresh the mandi source. Prices arrive from about 8 pm.") }}{% endif %}
+  </section>
+  <section class="card flush" aria-labelledby="h-log">
+    <div class="card-head"><div><h2 id="h-log">Run log</h2><p>Last 15 fetches</p></div></div>
+    {% if runs %}
+    <ul class="list" style="max-height:420px;overflow:auto">{% for r in runs %}<li class="row-item" style="align-items:flex-start;min-height:52px">
+      <span class="status-dot {{ 'ok' if r.status == 'ok' else 'warn' if r.status == 'fallback' else 'bad' }}" style="margin-top:6px" aria-hidden="true"></span>
+      <span class="grow"><b>{{ r.source|capitalize }}</b> <span class="xs muted">{{ r.ran_at.strftime('%d %b, %H:%M') }} UTC · {{ r.status }}</span><span class="xs muted" style="display:block">{{ r.message }}</span></span></li>{% endfor %}</ul>
+    {% else %}{{ ui.empty('clock', "No runs yet", "Fetches show here with their result.") }}{% endif %}
+  </section>
 </div>
 {% endblock %}

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}More{% endblock %}
+{% block content %}
+<header class="page-head"><div><h1>More <span class="hi" lang="hi">और</span></h1><p class="lead">Set up the kitchen and get data in.</p></div></header>
+<nav class="card flush" aria-label="Setup">
+  <ul class="list">
+    <li><a class="row-link" href="/inbox"><span class="tile">{{ ui.icon('inbox') }}</span><span class="grow"><b>Data</b><span>Upload sales, recipes, bills and stock{% if inbox_pending %} · <b style="display:inline;color:var(--accent-ink)">{{ inbox_pending }} to confirm</b>{% endif %}</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>
+    <li><a class="row-link" href="/menu"><span class="tile">{{ ui.icon('book') }}</span><span class="grow"><b>Menu and recipes</b><span>Dishes, grams per portion, food cost</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>
+    <li><a class="row-link" href="/sources"><span class="tile">{{ ui.icon('sliders') }}</span><span class="grow"><b>Settings and sources</b><span>Buffer, WhatsApp, mandi, weather, holidays</span></span>{{ ui.icon('chevron-right', 'chev') }}</a></li>
+  </ul>
+</nav>
+<section class="card flush mt-4" aria-label="Display">
+  <ul class="list">
+    <li><button class="row-link" type="button" data-theme-toggle style="width:100%;background:none;border:0;cursor:pointer;font:inherit;text-align:left;display:flex;align-items:center;gap:var(--s3);min-height:64px;padding:var(--s3) var(--s4);color:var(--ink)">
+      <span class="tile" style="width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--surface-2)"><span data-theme-icon="dark">{{ ui.icon('moon') }}</span><span data-theme-icon="light" hidden>{{ ui.icon('sun') }}</span></span>
+      <span class="grow"><b data-theme-label>Dark mode</b></span></button></li>
+  </ul>
+</section>
+<p class="small muted mt-5" style="text-align:center">AnnaLedger · {{ kitchen }}</p>
+{% endblock %}

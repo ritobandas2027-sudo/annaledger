@@ -1,38 +1,80 @@
 {% extends "base.html" %}
-{% block title %}Inventory{% endblock %}
+{% block title %}Stock{% endblock %}
+{% block head %}<script src="/static/chart.umd.js"></script><script src="/static/charts.js?v={{ v }}"></script>{% endblock %}
 {% block content %}
-<h1>Inventory</h1>
-<p class="sub">{{ start | dmy }} to {{ end | dmy }}. Inventory waste = opening + bought − used − counted closing stock: spoilage, over-use and loss.</p>
-<div class="grid g2">
-  <div class="card"><h2>Inventory waste per day (₹)</h2><div style="height:220px"><canvas id="inv"></canvas></div></div>
-  <div class="card">
-    <h2>Enter tonight's stock count</h2>
-    <form method="post" action="/inventory/count">
-      <div class="row" style="margin-bottom:8px"><label>Date</label><input type="date" name="date" value="{{ today }}"><button class="btn">Save counts</button></div>
-      <div style="max-height:260px;overflow:auto"><table>
-        {% for i in ingredients %}<tr><td>{{ i.name }}</td><td class="range">{{ i.category }}</td>
-          <td class="n"><input class="num" name="qty_{{ i.id }}" type="number" step="0.01" placeholder="{{ i.unit }}"></td></tr>{% endfor %}
-      </table></div>
-    </form>
+<header class="page-head">
+  <div>
+    <h1>Stock <span class="hi" lang="hi">स्टॉक</span></h1>
+    <p class="lead">Count what's left tonight. AnnaLedger compares it with what was bought and used to find what went missing.</p>
   </div>
+</header>
+
+<div class="grid lg-side">
+<section class="card" aria-labelledby="h-count">
+  <div class="card-head"><div><h2 id="h-count">Tonight's count</h2><p>{% if counted_today %}{{ counted_today }} of {{ n_ings }} counted today. Fill in the rest.{% else %}Type what's on the shelf. Leave blank what you didn't count.{% endif %}</p></div></div>
+  {% if not groups %}
+    {{ ui.empty('box', "No ingredients yet", "Add your ingredients and recipes first. Then you can count stock here.", "/inbox", "Upload ingredients") }}
+  {% else %}
+  <form method="post" action="/inventory/count" data-count-form>
+    <div class="inline-form">
+      <div class="field" style="flex:2 1 200px"><label for="stock-search" class="sr-only">Find an ingredient</label>
+        <div class="search">{{ ui.icon('search') }}<input id="stock-search" class="input" type="search" placeholder="Find an ingredient" data-filter="stock-list" autocomplete="off"></div></div>
+      <div class="field" style="flex:1 1 140px"><label for="count-date" class="sr-only">Date of the count</label><input id="count-date" class="input" type="date" name="date" value="{{ today }}"></div>
+    </div>
+    <div id="stock-list" class="mt-3">
+      <p class="muted small" data-filter-empty hidden>No ingredient matches that.</p>
+      {% for group, ings in groups.items() %}
+      <fieldset data-filter-group class="mt-4">
+        <legend class="xs muted" style="text-transform:uppercase;letter-spacing:.06em">{{ group }}</legend>
+        <ul class="list" style="border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden">
+        {% for i in ings %}{% set r = stock_now.get(i.id) %}
+          <li class="row-item" data-filter-item="{{ i.name|lower }}" style="min-height:56px;padding:var(--s2) var(--s3)">
+            <label class="grow" for="qty-{{ i.id }}"><b>{{ i.name }}</b>
+              <span class="xs muted" style="display:block">{% if r %}{{ 'Counted' if r.counted_on else 'Expected' }} {{ r.stock | qty(i.unit) }}{% else %}No stock yet{% endif %}</span></label>
+            <div class="row" style="flex-wrap:nowrap;gap:6px">
+              <input id="qty-{{ i.id }}" class="input num-in" style="width:96px" name="qty_{{ i.id }}" type="number" step="0.01" min="0" inputmode="decimal">
+              <span class="small muted" style="width:20px">{{ 'L' if i.unit == 'l' else i.unit }}</span></div>
+          </li>
+        {% endfor %}
+        </ul>
+      </fieldset>
+      {% endfor %}
+    </div>
+    <div class="approve-bar" style="margin-top:var(--s5)">
+      <div class="info"><b><span data-count-out>0</span> counted</b><span class="muted">Blank fields are skipped</span></div>
+      <button class="btn primary lg">{{ ui.icon('check') }}<span class="spinner" aria-hidden="true"></span>Save count</button>
+    </div>
+  </form>
+  {% endif %}
+</section>
+
+<aside class="stack" aria-label="What went missing">
+  <section class="card">
+    <div class="stat"><span class="label">Missing stock, last 14 days</span><span class="value">{{ total_lost | inr }}</span>
+      <span class="note">{{ start | dmy }} to {{ end | dmy }}: spoilage, over-use and loss</span></div>
+    <div class="chart mt-4" style="height:180px"><canvas id="inv" role="img" aria-label="Missing stock in rupees per day, last 14 days. Table below."></canvas></div>
+  </section>
+  <section class="card flush" aria-labelledby="h-lost">
+    <div class="card-head"><div><h2 id="h-lost">Where it went</h2><p>Biggest losses first</p></div></div>
+    {% if rows %}
+    <table class="table-stack">
+      <thead><tr><th scope="col">Ingredient</th><th class="n" scope="col">Lost</th><th class="n" scope="col">Of bought</th></tr></thead>
+      <tbody>
+      {% for r in rows[:10] %}<tr>
+        <td class="lead" data-label="Ingredient">{{ r.ing.name }}<span class="sub">{{ r.gap | qty(r.ing.unit) }} of {{ r.bought | qty(r.ing.unit) }} bought</span></td>
+        <td class="n" data-label="Lost"><b>{{ r.gap_value | inr }}</b></td>
+        <td class="n" data-label="Of bought"><span class="chip {{ 'bad' if r.gap_share > 0.15 else 'warn' if r.gap_share > 0.07 else '' }}">{{ r.gap_share | pct }}</span></td>
+      </tr>{% endfor %}
+      </tbody>
+    </table>
+    {% else %}{{ ui.empty('box', "Nothing to compare yet", "Count stock for two nights in a row and losses will show here.") }}{% endif %}
+  </section>
+</aside>
 </div>
-<div class="card tight" style="margin-top:14px">
-  <table>
-    <tr><th>Ingredient</th><th class="n">Stock now</th><th>Counted</th><th class="n">Bought (14 d)</th><th class="n">Used (14 d)</th><th class="n">Inventory waste</th><th class="n">% of bought</th><th class="n">₹ lost</th></tr>
-    {% for r in rows %}<tr>
-      <td><b>{{ r.ing.name }}</b></td>
-      <td class="n">{{ r.stock | num(1) }} {{ r.ing.unit }}</td>
-      <td class="range">{{ r.counted_on | dmy if r.counted_on else 'estimated' }}</td>
-      <td class="n">{{ r.bought | num(1) }}</td>
-      <td class="n">{{ r.used | num(1) }}</td>
-      <td class="n">{{ r.gap | num(1) }}</td>
-      <td class="n"><span class="pill {{ 'bad' if r.gap_share > 0.15 else 'warn' if r.gap_share > 0.07 else '' }}">{{ r.gap_share | pct }}</span></td>
-      <td class="n">{{ r.gap_value | inr }}</td>
-    </tr>{% endfor %}
-  </table>
-</div>
+{% endblock %}
+{% block scripts %}
 <script>
-  const c = {{ chart | safe }};
-  barChart(document.getElementById("inv"), c.labels, [{label: "Inventory waste ₹", data: c.values}], "₹");
+  (function () { const c = {{ chart | safe }};
+    drawChart(document.getElementById("inv"), "bar", c.labels, [{label: "Missing stock", data: c.values, color: 2}], "₹"); })();
 </script>
 {% endblock %}

@@ -101,3 +101,40 @@ def test_parsers():
 def test_inr():
     assert inr(1234567) == "₹12,34,567"
     assert inr(950) == "₹950"
+
+
+def test_ui_screens_and_redirects(client):
+    assert client.get("/plan", follow_redirects=False).status_code == 307
+    assert client.get("/waste", follow_redirects=False).headers["location"].startswith("/insights?tab=waste")
+    for url in ["/more", "/insights?tab=accuracy", "/insights?tab=ideas", "/insights?tab=prices", "/sw.js", "/offline"]:
+        assert client.get(url).status_code == 200, url
+    r = client.get("/no-such-page", headers={"accept": "text/html"})
+    assert r.status_code == 404 and "find that page" in r.text
+
+
+def test_plan_edit_returns_json_for_live_stepper(client):
+    db = SessionLocal()
+    plan = db.query(Plan).filter(Plan.target_date == today_ist() + timedelta(days=1)).first()
+    line = plan.lines[0]
+    r = client.post(f"/plan/{plan.id}/line/{line.id}", data={"final": line.suggested + 5}, headers={"accept": "application/json"})
+    j = r.json()
+    assert r.status_code == 200 and j["final"] == line.suggested + 5 and j["edited"] and j["buy_total_fmt"].startswith("₹")
+    client.post(f"/plan/{plan.id}/reset")
+
+
+def test_upload_preview_maps_columns_then_imports(client):
+    csv = b"Day,Meal,Item Name,Sold Qty\n2026-12-01,lunch,Dal makhani,120\n2026-12-01,lunch,Biryani,40\n"
+    r = client.post("/inbox/preview", data={"kind": "sales"}, files={"file": ("s.csv", csv)})
+    assert r.status_code == 200 and "Check the columns" in r.text
+    assert 'value="sold_qty" selected' in r.text  # guessed from "Sold Qty"
+    assert "unknown dish" in r.text.lower()  # the dry run lists the bad row
+    token = r.text.split('action="/inbox/import/')[1].split('"')[0]
+    r = client.post(f"/inbox/import/{token}", data={"map_date": "day", "map_slot": "meal", "map_dish": "item_name", "map_qty": "sold_qty"},
+                    follow_redirects=False)
+    assert "1%20rows%20saved" in r.headers["location"]
+
+
+def test_indian_number_format():
+    from app.ui import group_in
+
+    assert group_in(1234567) == "12,34,567" and group_in(950) == "950" and group_in(123456.78, 1) == "1,23,456.8"
