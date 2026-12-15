@@ -45,17 +45,41 @@ HERE = os.path.dirname(__file__)
 SETUP = {"ready": True, "error": ""}
 
 
-def _seed_sample_cafe():
-    """Load the sample cafe and build tomorrow's plan. Runs in the background on first start, so the
-    web server can answer (with a "setting up" page) while it works: on a small host this takes minutes."""
-    try:
-        from .seed import seed
+def _build_sample_cafe():
+    """Load the sample cafe and build tomorrow's plan (raises on failure)."""
+    from .seed import seed
 
-        seed()
-        with session_scope() as db:
-            forecast.backfill(db, today_ist() - timedelta(days=1), 28)
-        with session_scope() as db:
-            nightly_run(db, refresh_sources=False, send=False)
+    seed()
+    with session_scope() as db:
+        forecast.backfill(db, today_ist() - timedelta(days=1), 28)
+    with session_scope() as db:
+        nightly_run(db, refresh_sources=False, send=False)
+
+
+def _seed_worker():
+    """Entry point of the seeding process. It runs at low priority so the web server, which has
+    its own process and its own CPU share, keeps answering health checks within Render's 5 seconds."""
+    try:
+        os.nice(10)
+    except (AttributeError, OSError):
+        pass
+    _build_sample_cafe()
+
+
+def _seed_sample_cafe(in_process: bool = False):
+    """Load the sample cafe on first start. On a small host this takes minutes, so by default it runs
+    in a separate process: a thread would share the web server's interpreter lock and starve it."""
+    try:
+        if in_process:
+            _build_sample_cafe()
+        else:
+            import multiprocessing
+
+            proc = multiprocessing.get_context("spawn").Process(target=_seed_worker, name="seed", daemon=True)
+            proc.start()
+            proc.join()
+            if proc.exitcode != 0:
+                raise RuntimeError(f"seeding process exited with code {proc.exitcode}")
         log.info("Sample cafe ready")
     except Exception as exc:  # noqa: BLE001 - shown on the setup page and in the log
         log.exception("Loading the sample cafe failed")
@@ -83,9 +107,10 @@ async def lifespan(app: FastAPI):
         if os.getenv("SEED_IN_BACKGROUND", "1") == "1":
             import threading
 
-            threading.Thread(target=_seed_sample_cafe, name="seed", daemon=True).start()
+            # The thread only waits for the seeding process; the work happens in that process.
+            threading.Thread(target=_seed_sample_cafe, name="seed-wait", daemon=True).start()
         else:
-            _seed_sample_cafe()
+            _seed_sample_cafe(in_process=True)
     else:
         _start_scheduler()
     yield
@@ -105,8 +130,12 @@ This takes a few minutes the first time. The page refreshes by itself.</p></div>
 
 @app.middleware("http")
 async def setup_gate(request: Request, call_next):
+    # Uptime pingers and some health checks send HEAD; answer it instead of 405.
+    if request.method == "HEAD" and request.url.path in ("/", "/api/health"):
+        return Response(status_code=200, headers={"Cache-Control": "no-store"})
     if not SETUP["ready"] and not request.url.path.startswith(("/static", "/api/health")):
-        return HTMLResponse(SETUP_PAGE, status_code=503, headers={"Retry-After": "8", "Cache-Control": "no-store"})
+        # 200, not 503: a host whose health check points at "/" must see the app as up while it sets up.
+        return HTMLResponse(SETUP_PAGE, status_code=200, headers={"Cache-Control": "no-store"})
     return await call_next(request)
 
 
