@@ -135,6 +135,20 @@ def recommendations(db: Session, today: date) -> list[dict]:
                              action=f"{ing.name} is down {abs(ch):.0%}: buy a week's stock now",
                              evidence=f"Modal price over the last 3 days vs the 4 weeks before; keeps {ing.shelf_life_days} days.",
                              impact="locks in the lower price"))
+    # cost trend: the kitchen's own basket (bills + mandi) against its menu prices, with CPI as context
+    from ..collectors import macro
+
+    plate = macro.series(db, "plate_cost", 4)
+    if len(plate) >= 3 and plate[0].value > 0:
+        ch = plate[-1].value / plate[0].value - 1
+        if ch >= 0.05:
+            cpi = macro.latest(db, "cpi_food_yoy")
+            ctx = f" India's food inflation is {cpi.value:.1f}% a year ({cpi.month:%b %Y})." if cpi else ""
+            recs.append(dict(kind="Reprice", dish="Menu", priority=ch,
+                             action=f"Review menu prices: an average plate costs {ch:.0%} more to make than in {plate[0].month:%B}",
+                             evidence=f"Food cost of an average plate sold went from ₹{plate[0].value:.1f} to ₹{plate[-1].value:.1f}, "
+                                      f"from your own bills and mandi prices.{ctx}",
+                             impact=f"about ₹{(plate[-1].value - plate[0].value) * float(sold.sum()) / 28 * 30:,.0f} a month of margin at today's volumes"))
     order = {"Cheaper swap": 0, "Portion size": 1, "Over-cooking": 2, "Reprice": 3, "Drop or make to order": 4,
              "Stock up": 5, "Hero product": 6}
     recs.sort(key=lambda r: (order.get(r["kind"], 9), -r["priority"]))

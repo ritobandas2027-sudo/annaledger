@@ -60,7 +60,7 @@ def calendar(db: Session) -> pd.DataFrame:
 
 def weather(db: Session) -> pd.DataFrame:
     rows = db.scalars(select(Weather)).all()
-    return pd.DataFrame([dict(date=r.date, tmax=r.tmax, tmin=r.tmin, rain_mm=r.rain_mm) for r in rows])
+    return pd.DataFrame([dict(date=r.date, tmax=r.tmax, tmin=r.tmin, rain_mm=r.rain_mm, aqi=r.aqi) for r in rows])
 
 
 def recipe_units(db: Session) -> dict[int, list[tuple[int, float]]]:

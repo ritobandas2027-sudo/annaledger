@@ -15,7 +15,7 @@ from urllib.parse import quote
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -23,15 +23,16 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import bills, collectors, config, ingest, ui, whatsapp
-from .collectors.holidays import WEEKDAY_HEADCOUNT
+from . import bills, bins, collectors, config, ingest, ui, whatsapp
+from .collectors.holidays import default_day
 from .db import SessionLocal, get_db, init_db, session_scope
 from .engine import accuracy, ask as ask_engine, data, forecast, ledger, recommend
 from .engine import plan as plan_engine
 from .engine import waste as waste_engine
+from .collectors import macro
 from .models import (
-    Alert, Bill, BinEvent, CalendarDay, Dish, Forecast, Ingredient, MandiPrice, Outbox, Plan, Purchase,
-    RecipeLine, SourceRun, StockCount, Upload, Weather, SLOTS, WASTE_SOURCES,
+    EVENT_KINDS, Alert, Bill, BinDevice, BinEvent, CalendarDay, Dish, Forecast, Ingredient, LocalEvent, MandiPrice,
+    Outbox, Plan, Purchase, RecipeLine, SourceRun, StockCount, Upload, Weather, SLOTS, WASTE_SOURCES,
 )
 from .pipeline import nightly_run
 from .reference import season_for
@@ -53,6 +54,7 @@ def _build_sample_cafe():
     with session_scope() as db:
         forecast.backfill(db, today_ist() - timedelta(days=1), 28)
     with session_scope() as db:
+        collectors.refresh(db, "macro")  # the sample cafe's own cost index (no network unless MOSPI is set up)
         nightly_run(db, refresh_sources=False, send=False)
 
 
@@ -157,8 +159,10 @@ templates.env.filters["pct"] = lambda x, d=0: "–" if x is None else f"{x * 100
 templates.env.filters["spct"] = lambda x, d=0: "–" if x is None else ("0%" if round(x * 100, d) == 0 else f"{x * 100:+.{d}f}%".replace("-", "−"))
 templates.env.filters["dmy"] = lambda d: d.strftime("%a %d %b") if d else ""
 templates.env.filters["qty"] = ui.qty
+templates.env.globals["ui_econ"] = ui.econ_line
+templates.env.globals["ui_cover"] = ui.cover_line
 templates.env.globals["SLOT_LABELS"] = ui.SLOT_LABELS
-STATIC_VERSION = "4"
+STATIC_VERSION = "5"
 
 
 def render(request: Request, name: str, db: Session, status_code: int = 200, **ctx):
@@ -233,7 +237,10 @@ def home(request: Request, d: str | None = None, db: Session = Depends(get_db)):
                   season=season_for(plan.target_date) if plan else "", approver=get_setting(db, "approver_role"),
                   day_label=ui.day_label(plan.target_date, today_ist()) if plan else "",
                   just_approved=request.query_params.get("approved") == "1",
-                  send_time=get_setting(db, "whatsapp_send_time"), brief=_safe_brief(db))
+                  send_time=get_setting(db, "whatsapp_send_time"), brief=_safe_brief(db),
+                  econ=plan_engine.plan_economics(db, plan) if plan and plan.buffer_mode == "smart" else None,
+                  office=get_setting(db, "kitchen_type") in ("", "office_cafe"),
+                  day_events=db.scalars(select(LocalEvent).where(LocalEvent.date == plan.target_date)).all() if plan else [])
 
 
 def _safe_brief(db: Session) -> list[dict]:
@@ -306,7 +313,8 @@ def plan_edit(request: Request, plan_id: int, line_id: int, final: int = Form(..
         return JSONResponse(dict(final=line.final, suggested=line.suggested, edited=line.edited, cooked_kg=line.cooked_kg,
                                  batches=line.batches, portions=t["portions"], portions_fmt=ui.group_in(t["portions"]),
                                  buy_total=t["buy_total"], buy_total_fmt=inr(t["buy_total"]), buy_items=t["buy_items"],
-                                 edited_count=t["edited"], status=plan.status))
+                                 edited_count=t["edited"], status=plan.status, econ_fmt=ui.econ_line(line),
+                                 cover_fmt=ui.cover_line(line)))
     return back(f"/?d={plan.target_date}")
 
 
@@ -324,8 +332,10 @@ def plan_reset(plan_id: int, db: Session = Depends(get_db)):
     plan = db.get(Plan, plan_id)
     if plan is None:
         raise HTTPException(404)
+    fc = data.food_cost(db)
     for l in plan.lines:
         l.final, l.edited = l.suggested, False
+        plan_engine.line_economics(l, plan_engine.unit_costs(db, l.dish, fc))
     plan.status = "draft"
     db.flush()
     plan_engine.build_buy_list(db, plan, run_date())
@@ -498,6 +508,22 @@ def insights_page(request: Request, tab: str = "waste", d: str | None = None, db
 
 
 # ------------------------------------------------------------------ More (phone)
+@app.get("/inputs", response_class=HTMLResponse)
+def inputs_page(request: Request, db: Session = Depends(get_db)):
+    from .engine import inputs
+
+    items = inputs.check(db, today_ist())
+    return render(request, "inputs.html", db, items=items, sc=inputs.score(items), bt=forecast.latest_backtest(db),
+                  mode=get_setting(db, "buffer_mode") or "smart", token=bool(config.BIN_API_TOKEN))
+
+
+@app.get("/api/inputs")
+def api_inputs(db: Session = Depends(get_db)):
+    from .engine import inputs
+
+    return inputs.check(db, today_ist())
+
+
 @app.get("/more", response_class=HTMLResponse)
 def more_page(request: Request, db: Session = Depends(get_db)):
     return render(request, "more.html", db)
@@ -573,7 +599,7 @@ def menu_ingredient(ing_id: int, price: float = Form(...), pack_size: float = Fo
 # ------------------------------------------------------------------ Data inbox
 KIND_HINTS = {"sales": "Portions sold per dish", "production": "Portions cooked per dish", "menu": "Dishes, slots, prices",
               "ingredients": "Units, packs, prices", "recipes": "Grams per portion", "purchases": "What was bought",
-              "stock": "Closing stock counts", "calendar": "Closures and headcount"}
+              "stock": "Closing stock counts", "waste": "Food thrown (no bin)", "calendar": "Closures and headcount"}
 
 
 @app.get("/inbox", response_class=HTMLResponse)
@@ -611,7 +637,8 @@ def _pending_path(token: str):
     return info, (PENDING_DIR / token).read_bytes()
 
 
-def _preview(request: Request, db: Session, token: str, kind: str, filename: str, content: bytes, mapping: dict | None):
+def _preview(request: Request, db: Session, token: str, kind: str, filename: str, content: bytes, mapping: dict | None,
+             note: str = "", unmatched: list | None = None):
     try:
         raw = ingest.read_table(filename, content)
     except Exception as exc:  # noqa: BLE001 - shown to the person
@@ -631,12 +658,32 @@ def _preview(request: Request, db: Session, token: str, kind: str, filename: str
             dry.close()
     return render(request, "inbox_map.html", db, token=token, kind=kind, spec=spec, filename=filename,
                   columns=list(raw.columns), mapping=mapping, labels=ingest.FIELD_LABELS, missing=missing, rows=raw.head(6).fillna("").to_dict("records"),
-                  n_rows=len(raw), ok=ok, errors=errors)
+                  n_rows=len(raw), ok=ok, errors=errors, note=note, unmatched=unmatched or [])
 
 
 def _mapping_from_form(form, kind: str) -> dict:
     spec = ingest.KINDS[kind]
     return {f: str(form.get(f"map_{f}") or "") for f in spec["required"] + spec["optional"]}
+
+
+def _stage(kind: str, filename: str, content: bytes) -> str:
+    """Keep an upload until the person has checked it; returns its token."""
+    import secrets
+
+    PENDING_DIR.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(8)
+    (PENDING_DIR / token).write_bytes(content)
+    (PENDING_DIR / f"{token}.json").write_text(json.dumps(dict(kind=kind, filename=filename)))
+    return token
+
+
+def _rows_csv(kind: str, rows: list[dict]) -> bytes:
+    spec = ingest.KINDS[kind]
+    cols = [c for c in spec["required"] + spec["optional"] if any(c in r for r in rows)]
+    return pd.DataFrame(rows).reindex(columns=cols).to_csv(index=False).encode()
+
+
+DOC_TYPES = (".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic")
 
 
 @app.post("/inbox/preview", response_class=HTMLResponse)
@@ -646,14 +693,40 @@ async def inbox_preview(request: Request, kind: str = Form(...), file: UploadFil
     content = await file.read()
     if not content:
         return back("/inbox", "That file is empty", "bad")
-    import secrets
-
-    PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_hex(8)
     filename = os.path.basename(file.filename or "upload.csv")
-    (PENDING_DIR / token).write_bytes(content)
-    (PENDING_DIR / f"{token}.json").write_text(json.dumps(dict(kind=kind, filename=filename)))
+    if filename.lower().endswith(DOC_TYPES):
+        # a photo or PDF of a menu, recipe sheet, stock register…: Claude reads it into rows, then the same check step
+        rows, message = bills.extract_rows(db, kind, filename, content)
+        if not rows:
+            return back("/inbox", message, "bad")
+        filename = os.path.splitext(filename)[0] + " (read from file).csv"
+        content = _rows_csv(kind, rows)
+    token = _stage(kind, filename, content)
     return _preview(request, db, token, kind, filename, content, None)
+
+
+@app.post("/inbox/note", response_class=HTMLResponse)
+async def inbox_note(request: Request, text: str = Form(""), kind: str = Form(""), audio: UploadFile | None = File(None),
+                     db: Session = Depends(get_db)):
+    """A typed, dictated or recorded note ("dal makhani 120, rajma 80 banaya") -> rows -> the same check step."""
+    from . import notes, voice
+
+    if audio is not None and audio.filename:
+        try:
+            text = voice.transcribe(await audio.read(), audio.filename, audio.content_type or "audio/ogg")
+        except voice.VoiceError as exc:
+            return back("/inbox#note", str(exc).capitalize(), "bad")
+    text = (text or "").strip()
+    if not text:
+        return back("/inbox#note", "Type or say what was cooked, counted, bought or thrown", "bad")
+    res = notes.parse(db, text, today_ist(), kind if kind in ingest.KINDS else None)
+    if not res["rows"]:
+        hint = f" Not on your lists: {', '.join(res['unmatched'][:4])}." if res["unmatched"] else ""
+        return back("/inbox#note", f"Couldn't find a name and a number in “{text[:80]}”.{hint}", "bad")
+    filename = f"Note, {today_ist():%d %b}.csv"
+    content = _rows_csv(res["kind"], res["rows"])
+    token = _stage(res["kind"], filename, content)
+    return _preview(request, db, token, res["kind"], filename, content, None, note=text, unmatched=res["unmatched"])
 
 
 @app.post("/inbox/preview/{token}", response_class=HTMLResponse)
@@ -752,9 +825,75 @@ def sources_page(request: Request, db: Session = Depends(get_db)):
                      .order_by(CalendarDay.date)).all()
     runs = db.scalars(select(SourceRun).order_by(SourceRun.ran_at.desc()).limit(15)).all()
     keys = dict(data_gov=bool(config.DATA_GOV_IN_API_KEY), calendarific=bool(config.CALENDARIFIC_API_KEY),
-                llm=bills.llm_enabled(), whatsapp=config.WHATSAPP_PROVIDER)
+                llm=bills.llm_enabled(), whatsapp=config.WHATSAPP_PROVIDER, mospi=bool(config.MOSPI_EMAIL),
+                bin_token=bool(config.BIN_API_TOKEN), bin_pull=bool(config.BIN_VENDOR_URL), stt=bool(config.SARVAM_API_KEY))
+    events = db.scalars(select(LocalEvent).where(LocalEvent.date >= t, LocalEvent.date <= t + timedelta(days=45))
+                        .order_by(LocalEvent.date)).all()
+    try:
+        effects = json.loads(get_setting(db, "last_event_effects") or "{}")
+    except json.JSONDecodeError:
+        effects = {}
     return render(request, "sources.html", db, status=status, mandi_rows=mandi_rows, latest_mandi=latest_mandi, wx=wx,
-                  cal=cal, runs=runs, settings=all_settings(db), keys=keys, season=season_for(t))
+                  cal=cal, runs=runs, settings=all_settings(db), keys=keys, season=season_for(t), events=events,
+                  effects=effects, event_kinds=EVENT_KINDS, basket=macro.series(db, "kitchen_basket", 6),
+                  plate=macro.series(db, "plate_cost", 6), cpi=macro.latest(db, "cpi_food_yoy"))
+
+
+@app.post("/sources/event")
+def sources_event(d: str = Form(...), name: str = Form(...), kind: str = Form("other"), impact: str = Form(""),
+                  slots: str = Form(""), db: Session = Depends(get_db)):
+    day = parse_day(d)
+    name = name.strip()[:160]
+    if day is None or not name:
+        return back("/sources", "Give the event a date and a name", "bad")
+    if kind not in EVENT_KINDS:
+        kind = "other"
+    try:
+        imp = float(impact) if impact.strip() else None
+    except ValueError:
+        imp = None
+    row = db.scalars(select(LocalEvent).where(LocalEvent.date == day, LocalEvent.name == name)).first()
+    if row is None:
+        row = LocalEvent(date=day, name=name)
+        db.add(row)
+    row.kind, row.impact_pct, row.slots, row.source = kind, imp, slots if slots in SLOTS else "", "manual"
+    db.commit()
+    _replan_if_soon(db, day)
+    return back("/sources", f"{name} on {day:%d %b} saved")
+
+
+@app.post("/sources/event/{eid}/delete")
+def sources_event_delete(eid: int, db: Session = Depends(get_db)):
+    row = db.get(LocalEvent, eid)
+    if row:
+        day = row.date
+        db.delete(row)
+        db.commit()
+        _replan_if_soon(db, day)
+    return back("/sources", "Event removed")
+
+
+@app.post("/sources/macro")
+def sources_macro(name: str = Form(...), month: str = Form(...), value: float = Form(...), db: Session = Depends(get_db)):
+    if name not in macro.LABELS:
+        raise HTTPException(422)
+    try:
+        m = date.fromisoformat(month + "-01")
+    except ValueError:
+        return back("/sources", "Pick a month", "bad")
+    macro.save(db, m, name, value, "manual")
+    db.commit()
+    return back("/sources", f"{macro.LABELS[name][0]} for {m:%b %Y} saved")
+
+
+def _replan_if_soon(db: Session, day: date):
+    """An event or day change inside the forecast window re-runs the forecast and tomorrow's draft plan."""
+    t = today_ist()
+    if t < day <= t + timedelta(days=7):
+        forecast.run_forecast(db, run_date(), days=7)
+        plan = current_plan(db, t + timedelta(days=1))
+        if plan is None or plan.status == "draft":
+            plan_engine.build_plan(db, t + timedelta(days=1), run_date(), rebuild=True)
 
 
 @app.post("/sources/refresh/{name}")
@@ -774,7 +913,8 @@ def sources_day(d: str = Form(...), name: str = Form(""), closed: str = Form("")
     day = date.fromisoformat(d)
     row = db.get(CalendarDay, day)
     if row is None:
-        row = CalendarDay(date=day, office_open=True, headcount_pct=WEEKDAY_HEADCOUNT[day.weekday()], is_holiday=False,
+        is_open, hc = default_day(db, day)
+        row = CalendarDay(date=day, office_open=is_open, headcount_pct=hc, is_holiday=False,
                           holiday_name="", is_fasting=False, fasting_name="")
         db.add(row)
     if name:
@@ -787,21 +927,35 @@ def sources_day(d: str = Form(...), name: str = Form(""), closed: str = Form("")
         row.office_open = row.headcount_pct > 0
     row.source = "manual"
     db.commit()
+    _replan_if_soon(db, day)
     return back("/sources", f"{day:%d %b} saved")
 
 
 @app.post("/settings")
 async def settings_save(request: Request, db: Session = Depends(get_db)):
     form = await request.form()
+    before = all_settings(db)
     for k in config.DEFAULT_SETTINGS:
         if k in form:
             set_setting(db, k, str(form[k]).strip())
     if "mandi_markup" in form:
         set_setting(db, "mandi_markup", str(form["mandi_markup"]).strip())
     db.commit()
+    after = all_settings(db)
+    changed = {k for k in after if after.get(k) != before.get(k)}
+    if changed & {"kitchen_type", "closed_weekdays"}:
+        # new calendar rules for every day not typed in by the team, then a fresh forecast
+        from .collectors.holidays import build_calendar
+        from .reference import holiday_table
+
+        t = today_ist()
+        build_calendar(db, holiday_table(), t - timedelta(days=400), t + timedelta(days=60), "builtin")
+        collectors.refresh(db, "holidays")
+        forecast.run_forecast(db, run_date(), days=7)
     plan = current_plan(db)
-    if plan and plan.status == "draft" and "buffer_pct" in form:
-        plan_engine.build_plan(db, plan.target_date, run_date())
+    if plan and plan.status == "draft" and changed & {"buffer_pct", "buffer_mode", "substitution_pct", "leftover_salvage_pct",
+                                                      "kitchen_type", "closed_weekdays"}:
+        plan_engine.build_plan(db, plan.target_date, run_date(), rebuild=True)
     return back("/sources", "Settings saved")
 
 
@@ -848,42 +1002,60 @@ async def server_error(request: Request, exc: Exception):
 
 
 # ------------------------------------------------------------------ JSON API
-class BinEventIn(BaseModel):
-    bin_id: str
-    timestamp: datetime
-    weight_before_g: float
-    weight_after_g: float
-    media: list[str] = []
-    firmware_version: str = ""
-    source: str = "plate"
-    dish_guess: str | None = None
-    confidence: float | None = None
+def bin_auth(authorization: str | None = Header(None), x_api_key: str | None = Header(None)):
+    if not bins.check_token(authorization, x_api_key):
+        raise HTTPException(401, "missing or wrong bin access token", headers={"WWW-Authenticate": "Bearer"})
 
 
-@app.post("/api/bin/events")
-def api_bin_event(ev: BinEventIn, db: Session = Depends(get_db)):
-    if ev.source not in WASTE_SOURCES:
-        raise HTTPException(422, f"source must be one of {WASTE_SOURCES}")
-    if ev.weight_after_g < ev.weight_before_g - 50:
-        raise HTTPException(422, "weight_after_g is lower than weight_before_g (bin emptied?)")
-    dish = None
-    if ev.dish_guess:
-        dish = db.scalars(select(Dish).where(func.lower(Dish.name) == ev.dish_guess.lower())).first()
-    row = BinEvent(bin_id=ev.bin_id, ts=ev.timestamp.replace(tzinfo=None), weight_before_g=ev.weight_before_g,
-                   weight_after_g=ev.weight_after_g, source=ev.source, dish_id=dish.id if dish else None,
-                   dish_guess=ev.dish_guess, confidence=ev.confidence, media=ev.media, firmware_version=ev.firmware_version)
-    db.add(row)
+@app.post("/api/bin/events", dependencies=[Depends(bin_auth)])
+def api_bin_event(ev: bins.BinEventIn, db: Session = Depends(get_db)):
+    res = bins.ingest_event(db, ev)
+    if res["status"] == "rejected":
+        db.commit()  # keeps the device's last-seen time
+        raise HTTPException(422, res["reason"])
     db.commit()
-    return {"id": row.id, "grams": row.grams, "dish": dish.name if dish else None}
+    return res
+
+
+class BinBatchIn(BaseModel):
+    events: list[bins.BinEventIn]
+
+
+@app.post("/api/bin/events/batch", dependencies=[Depends(bin_auth)])
+def api_bin_batch(batch: BinBatchIn, db: Session = Depends(get_db)):
+    if len(batch.events) > 500:
+        raise HTTPException(413, "send at most 500 events per batch")
+    results = [bins.ingest_event(db, ev) for ev in batch.events]
+    db.commit()
+    return {"saved": sum(r["status"] == "saved" for r in results),
+            "duplicates": sum(r["status"] == "duplicate" for r in results),
+            "rejected": sum(r["status"] == "rejected" for r in results), "results": results}
+
+
+@app.post("/api/bin/heartbeat", dependencies=[Depends(bin_auth)])
+def api_bin_heartbeat(hb: bins.HeartbeatIn, db: Session = Depends(get_db)):
+    bins.touch_device(db, hb.bin_id, firmware=hb.firmware_version, battery=hb.battery_pct, location=hb.location)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/bin/status", dependencies=[Depends(bin_auth)])
+def api_bin_status(db: Session = Depends(get_db)):
+    return [{**d, "last_seen": str(d["last_seen"]) if d["last_seen"] else None,
+             "last_event_at": str(d["last_event_at"]) if d["last_event_at"] else None} for d in bins.device_status(db)]
 
 
 class InboundMsg(BaseModel):
     sender: str
-    text: str
+    text: str = ""
+    media_url: str | None = None  # a photo, PDF or voice note, as the WhatsApp provider hosts it
+    media_type: str | None = None  # e.g. image/jpeg, application/pdf, audio/ogg
 
 
 @app.post("/api/whatsapp/inbound")
 def api_whatsapp_inbound(msg: InboundMsg, db: Session = Depends(get_db)):
+    if msg.media_url:
+        return {"reply": whatsapp.handle_media(db, msg.sender, msg.media_url, msg.media_type or "", msg.text, run_date())}
     return {"reply": whatsapp.handle_reply(db, msg.sender, msg.text, run_date())}
 
 

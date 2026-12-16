@@ -6,7 +6,9 @@ to the outbox and shown on the Today screen, which is how the app runs until a
 WhatsApp Business number and approved template exist.
 
 Replies: "ok" / "haan" approves the plan; "<dish> <number>" changes a dish
-(e.g. "dal makhani 150"). Every reply is logged as feedback.
+(e.g. "dal makhani 150"). Kitchen data can come the same way: "cooked dal makhani
+120, rajma 80", "paneer 4 kg bacha", "phenka: rice 3 kg", a voice note saying it,
+or a photo of a bill. Every message is logged.
 """
 import difflib
 import re
@@ -100,6 +102,11 @@ def handle_reply(db: Session, sender: str, text: str, run_date: date | None = No
     if t in APPROVE_WORDS:
         plan_engine.approve(db, plan, f"WhatsApp {sender}")
         return f"Plan for {plan.target_date:%d %b} approved."
+    from . import notes
+
+    # "cooked: dal 120, rajma 80" or "paneer 4 kg bacha" is kitchen data, not a change to the plan
+    if notes.detect_kind(notes._norm(t)) or "," in t or "\n" in t:
+        return handle_note(db, sender, text, run_date)
     m = re.match(r"^(.*?)[\s:=-]+(\d+)\s*$", t)
     if m:
         names = {l.dish.name.lower(): l for l in plan.lines}
@@ -109,4 +116,53 @@ def handle_reply(db: Session, sender: str, text: str, run_date: date | None = No
             plan_engine.edit_line(db, plan, line.id, int(m.group(2)), run_date)
             return f"{line.dish.name} set to {line.final} portions. Reply OK to approve."
     db.commit()
-    return "Sorry, I did not understand. Reply OK, or a dish and a number."
+    return ("Sorry, I did not understand. Reply OK, or a dish and a number to change the plan, "
+            "or tell me what was cooked, counted or thrown (e.g. cooked dal makhani 120, rajma 80).")
+
+
+def handle_note(db: Session, sender: str, text: str, run_date: date | None = None) -> str:
+    """Kitchen data sent as a message. Saved at once when every name matched (a resend replaces the
+    same day and dish); held on the Data screen for a check when something didn't."""
+    import pandas as pd
+
+    from . import ingest, notes
+
+    res = notes.parse(db, text, today_ist())
+    if not res["rows"]:
+        db.commit()
+        return "I couldn't find a name and a number in that. Try: cooked dal makhani 120, rajma 80."
+    if res["unmatched"]:
+        db.add(Outbox(direction="in", to=sender, body=f"[held for review] {text}", status="received"))
+        db.commit()
+        return (f"Got {notes.summary(res)}. Some names aren't on your lists, so nothing is saved yet: "
+                "open AnnaLedger → Data → Tell AnnaLedger to check it.")
+    ok, errors = ingest.import_rows(db, res["kind"], pd.DataFrame(res["rows"]))
+    db.add(ingest.Upload(filename=f"WhatsApp note from {sender}", kind=res["kind"], status="ok" if not errors else "partial",
+                         rows_ok=ok, rows_failed=len(errors), errors=errors[:20]))
+    db.commit()
+    return f"Saved {notes.summary(res)}." + (f" {len(errors)} line(s) failed: {errors[0]}" if errors else "")
+
+
+def handle_media(db: Session, sender: str, url: str, media_type: str, caption: str = "", run_date: date | None = None) -> str:
+    """A voice note (to text, then read as a note) or a photo / PDF (read as a supplier bill). Menus, recipe
+    sheets and stock registers go through the Data screen, where the rows are checked before import."""
+    from . import bills, voice
+
+    db.add(Outbox(direction="in", to=sender, body=f"[{media_type or 'media'}] {caption}".strip(), status="received"))
+    db.commit()
+    try:
+        r = httpx.get(url, timeout=config.HTTP_TIMEOUT, follow_redirects=True)
+        r.raise_for_status()
+        content = r.content
+    except httpx.HTTPError as exc:
+        return f"Couldn't download that file ({exc}). Please send it again."
+    if media_type.startswith("audio/"):
+        try:
+            said = voice.transcribe(content, "note." + (media_type.split("/")[-1].split(";")[0] or "ogg"), media_type)
+        except voice.VoiceError as exc:
+            return f"Got your voice note, but {exc}."
+        return f"Heard: “{said[:120]}”. " + handle_note(db, sender, said, run_date)
+    ext = {"application/pdf": ".pdf", "image/png": ".png", "image/webp": ".webp"}.get(media_type, ".jpg")
+    bill = bills.save_bill_file(db, f"whatsapp-{sender[-4:]}{ext}", content)
+    bills.parse_bill(db, bill)
+    return f"Bill received: {bill.message}. Confirm the lines in AnnaLedger → Data → Bills."

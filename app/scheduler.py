@@ -3,6 +3,9 @@
     weather     every 6 hours
     mandi       daily from 20:00 IST, retried hourly until midnight if it fails
     holidays    on the 1st of each month, and whenever the calendar runs short
+    events      daily (calendar feeds, dry days)
+    macro       daily (the kitchen's basket index; CPI when MOSPI is set up)
+    bin pull    every 15 minutes, when BIN_VENDOR_URL is set
     nightly run at `nightly_run_time` (default 22:00 IST): forecast, plan, buy list
     WhatsApp    at `whatsapp_send_time` (default 22:30 IST)
 
@@ -16,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
-from . import collectors, whatsapp
+from . import bins, collectors, config, whatsapp
 from .db import session_scope
 from .models import CalendarDay, Plan, SourceRun
 from .pipeline import nightly_run
@@ -58,6 +61,16 @@ def tick():
         horizon = db.scalar(select(func.max(CalendarDay.date)))
         if last_h is None or (now.day == 1 and now_utc - last_h > timedelta(days=1)) or horizon is None or (horizon - now.date()).days < 30:
             collectors.refresh(db, "holidays")
+
+        for name, every in (("events", timedelta(hours=24)), ("macro", timedelta(hours=24))):
+            last_x = _last(db, name, ok_only=False)
+            if last_x is None or now_utc - last_x > every:
+                collectors.refresh(db, name)
+
+        if config.BIN_VENDOR_URL:
+            last_b = _last(db, "bin", ok_only=False)
+            if last_b is None or now_utc - last_b > timedelta(minutes=15):
+                bins.pull(db)
 
         h, m = _hhmm(get_setting(db, "nightly_run_time") or "22:00")
         target = now.date() + timedelta(days=1)

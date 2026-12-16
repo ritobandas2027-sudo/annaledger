@@ -53,7 +53,25 @@ _SHORT = [
     (re.compile(r"^Up (\d+)% over the last week"), lambda m: "Selling more lately"),
     (re.compile(r"^Down (\d+)% over the last week"), lambda m: "Selling less lately"),
     (re.compile(r"^Cafe closed \((.+)\)"), lambda m: f"Closed: {m.group(1)}"),
+    (re.compile(r"^Week before a major festival"), lambda m: "Festival week"),
+    (re.compile(r"^Very poor air"), lambda m: "Smog"),
+    (re.compile(r"^(.+): [+−-]?\d+% \((?:learned|first time)"), lambda m: m.group(1)),
 ]
+
+
+def econ_line(line) -> str:
+    """'Leftovers ≈ ₹110 · missed sales ≈ ₹54' for a plan line, or '' when the dish has no recipe cost."""
+    from .util import inr
+
+    if line.exp_leftover_value is None:
+        return ""
+    return f"Leftovers ≈ {inr(line.exp_leftover_value)} · missed sales ≈ {inr(line.exp_lost_margin)}"
+
+
+def cover_line(line) -> str:
+    if line.service_level is None:
+        return ""
+    return f"Enough on about {round(line.service_level * 10)} days in 10"
 
 
 def short_reasons(reasons: list[str]) -> list[str]:

@@ -47,6 +47,23 @@ GUPSHUP_API_KEY = os.getenv("GUPSHUP_API_KEY", "")
 GUPSHUP_SOURCE_NUMBER = os.getenv("GUPSHUP_SOURCE_NUMBER", "")
 GUPSHUP_APP_NAME = os.getenv("GUPSHUP_APP_NAME", "")
 
+# Smart bin. The bin pushes events to POST /api/bin/events. Set BIN_API_TOKEN to require
+# "Authorization: Bearer <token>" on every bin call (do this before the app is on the internet).
+BIN_API_TOKEN = os.getenv("BIN_API_TOKEN", "")
+# Optional pull connector, for when the bin maker's cloud keeps the events and we fetch them:
+# GET BIN_VENDOR_URL?since=<ISO time> with "Authorization: Bearer BIN_VENDOR_TOKEN", every 15 minutes.
+BIN_VENDOR_URL = os.getenv("BIN_VENDOR_URL", "")
+BIN_VENDOR_TOKEN = os.getenv("BIN_VENDOR_TOKEN", "")
+
+# Voice notes (Hindi, English, Hinglish) to text, for WhatsApp voice notes and uploaded audio.
+# Sarvam AI speech-to-text; without a key, voice notes are kept and the manager is asked to type.
+SARVAM_API_KEY = os.getenv("SARVAM_API_KEY", "")
+SARVAM_STT_MODEL = os.getenv("SARVAM_STT_MODEL", "saaras:v4")
+
+# Food inflation from MOSPI's eSankhyiki API (free sign-up; tokens last 15 minutes).
+MOSPI_EMAIL = os.getenv("MOSPI_EMAIL", "")
+MOSPI_PASSWORD = os.getenv("MOSPI_PASSWORD", "")
+
 # Background scheduler (collectors + nightly run). Off by default in tests.
 SCHEDULER_ENABLED = os.getenv("SCHEDULER_ENABLED", "1") == "1"
 
@@ -67,4 +84,15 @@ DEFAULT_SETTINGS = {
     "whatsapp_language": "en",        # en | hi
     "manager_phone": "",
     "price_stale_days": "3",
+    # What kind of kitchen this is. It sets the calendar rules: an office cafe follows the office
+    # (closed Sundays and office holidays, light Saturdays); a restaurant or hotel stays open and
+    # festivals move its demand instead of closing it.
+    "kitchen_type": "office_cafe",    # office_cafe | restaurant | hotel | cloud_kitchen
+    "closed_weekdays": "",            # restaurants: e.g. "0" if closed Mondays (Mon=0 … Sun=6)
+    # How many portions to cook: "smart" weighs the margin lost when a dish runs out against the
+    # food cost of leftovers, per dish; "flat" adds the same safety buffer % to every dish.
+    "buffer_mode": "smart",
+    "substitution_pct": "50",         # when a dish runs out, share of those guests who buy another dish
+    "leftover_salvage_pct": "0",      # share of leftover food cost recovered (staff meal, next-day use)
+    "event_feeds": "",                # calendar (.ics) links for local events, one per line
 }

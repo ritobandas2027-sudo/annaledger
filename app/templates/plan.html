@@ -22,12 +22,14 @@
     <h1>{{ day_label }}'s plan <span class="hi" lang="hi">{{ 'कल का प्लान' if day_label == 'Tomorrow' else 'प्लान' }}</span></h1>
     <div class="context-chips" aria-label="What shapes this plan">
       {% if cal %}
-        {% if not cal.office_open %}<span class="chip bad">{{ ui.icon('calendar') }}Cafe closed</span>
-        {% else %}<span class="chip">{{ ui.icon('users') }}{{ cal.headcount_pct|int }}% in office</span>{% endif %}
+        {% if not cal.office_open %}<span class="chip bad">{{ ui.icon('calendar') }}Closed</span>
+        {% elif office %}<span class="chip">{{ ui.icon('users') }}{{ cal.headcount_pct|int }}% in office</span>{% endif %}
         {% if cal.holiday_name %}<span class="chip warn">{{ ui.icon('calendar') }}{{ cal.holiday_name }}</span>{% endif %}
         {% if cal.fasting_name %}<span class="chip warn">{{ ui.icon('leaf') }}{{ cal.fasting_name }}</span>{% endif %}
       {% endif %}
-      {% if wx %}<span class="chip">{{ ui.icon('rain' if wx.rain_mm >= 1 else 'thermo') }}{{ wx.tmax|round|int }}°C{% if wx.rain_mm >= 1 %}, rain {{ wx.rain_mm|round|int }} mm{% endif %}</span>{% endif %}
+      {% for e in day_events %}<span class="chip warn">{{ ui.icon('users') }}{{ e.name }}</span>{% endfor %}
+      {% if wx %}<span class="chip">{{ ui.icon('rain' if wx.rain_mm >= 1 else 'thermo') }}{{ wx.tmax|round|int }}°C{% if wx.rain_mm >= 1 %}, rain {{ wx.rain_mm|round|int }} mm{% endif %}</span>
+        {% if wx.aqi is not none and wx.aqi >= 200 %}<span class="chip {{ 'bad' if wx.aqi >= 300 else 'warn' }}">{{ ui.icon('alert') }}AQI {{ wx.aqi|round|int }}</span>{% endif %}{% endif %}
       <span class="chip">{{ season.split(' (')[0]|capitalize }}</span>
     </div>
   </div>
@@ -56,6 +58,15 @@
     <span class="value" style="font-size:var(--t-xl);margin-top:4px">{% if acc and acc.dishes %}{{ acc.within10 }} of {{ acc.dishes }}{% else %}–{% endif %}</span>
     <span class="note">dishes on target{% if waste %} · {{ waste.total_value | inr }} wasted{% endif %}</span></a>
 </section>
+
+{% if econ and econ.priced %}
+<section class="econ-strip mt-3" aria-label="What this plan is expected to cost">
+  {{ ui.icon('rupee') }}
+  <p class="grow">Cooking to these numbers, expect about <b>{{ econ.leftover|inr }}</b> of food left over and <b>{{ econ.lost|inr }}</b> of margin lost to dishes running out.
+  {% if econ.saving_vs_flat > 50 %}That is <b>{{ econ.saving_vs_flat|inr }} less</b> than a flat {{ econ.buffer_pct|round|int }}% buffer on every dish.{% endif %}
+  <span class="muted">Estimated from how far the forecast has missed each dish over the last 4 weeks.</span></p>
+</section>
+{% endif %}
 
 {% if brief %}
 <div class="brief-head"><h2>While you were closing</h2><p>Found without being asked · {{ today.strftime('%a %d %b') }}</p></div>
@@ -110,7 +121,8 @@
         <summary>Details {{ ui.icon('chevron-down') }}</summary>
         <dl>
           <dt>Likely range</dt><dd>{{ l.low|num }}–{{ l.high|num }} portions</dd>
-          <dt>Suggested (forecast + {{ plan.buffer_pct|round|int }}%)</dt><dd>{{ l.suggested }}</dd>
+          <dt>Suggested{% if plan.buffer_mode != 'smart' or l.service_level is none %} (forecast + {{ plan.buffer_pct|round|int }}%){% endif %}</dt><dd>{{ l.suggested }}</dd>
+          {% if l.service_level is not none %}<dt>At {{ l.final }}</dt><dd><span data-cover>{{ ui_cover(l) }}</span><br><span class="xs muted" data-econ>{{ ui_econ(l) }}</span></dd>{% endif %}
           <dt>Cooked weight</dt><dd data-kg>{{ l.cooked_kg }} kg</dd>
           <dt>Batches</dt><dd data-batches>{{ l.batches if l.batches is not none else '–' }}</dd>
           {% if l.dish.min_portions %}<dt>Contracted minimum</dt><dd>{{ l.dish.min_portions }}</dd>{% endif %}
@@ -125,7 +137,7 @@
 
 {% if week %}
 <section class="section" aria-labelledby="h-week">
-  <div class="section-head"><h2 id="h-week">Next 7 days</h2><span class="count">expected portions, before the {{ plan.buffer_pct|round|int }}% buffer</span></div>
+  <div class="section-head"><h2 id="h-week">Next 7 days</h2><span class="count">expected portions, before cooking extra</span></div>
   <div class="card flush"><div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable table"><table>
     <thead><tr>{% for w in week %}<th class="n" scope="col">{{ w.d.strftime('%a') }}<span class="sub" style="text-transform:none;letter-spacing:0">{{ w.d.strftime('%d %b') }}</span></th>{% endfor %}</tr></thead>
     <tbody><tr>{% for w in week %}<td class="n" style="font-weight:700">{{ w.total | num if w.total else 'Closed' }}</td>{% endfor %}</tr></tbody>

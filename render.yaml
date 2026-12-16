@@ -28,3 +28,12 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      # Smart bin: set a long random token, and give it to the hardware team
+      - key: BIN_API_TOKEN
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: MOSPI_EMAIL
+        sync: false
+      - key: MOSPI_PASSWORD
+        sync: false

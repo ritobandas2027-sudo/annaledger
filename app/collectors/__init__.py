@@ -1,11 +1,13 @@
 from sqlalchemy.orm import Session
 
-from . import holidays, mandi, weather
+from . import events, holidays, macro, mandi, weather
 
 SOURCES = {
     "mandi": mandi.refresh,
     "weather": weather.refresh,
     "holidays": holidays.refresh,
+    "events": events.refresh,
+    "macro": macro.refresh,
 }
 
 

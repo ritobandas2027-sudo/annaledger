@@ -772,3 +772,25 @@ thead th { font-size: 11px; letter-spacing: .1em; background: transparent; borde
   .ask-top .tools .btn { padding: 0 6px; }
   .msg-user { max-width: 88%; }
 }
+
+/* Plan economics strip: what tonight's numbers are expected to cost (smart cooking quantities) */
+.econ-strip { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3) var(--s4); border-radius: var(--r-lg);
+  border: 1px solid var(--line); background: var(--surface); font-size: var(--t-sm); line-height: 1.5; }
+.econ-strip > .icon { flex: none; margin-top: 2px; color: var(--primary); }
+.econ-strip p { margin: 0; min-width: 0; }
+.econ-strip .muted { display: block; font-size: 12px; margin-top: 2px; }
+
+/* Data health: every input, where it comes from and how fresh it is */
+.inputs { display: grid; gap: var(--s3); grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.input-card { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s4); border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); min-width: 0; }
+.input-card .head { display: flex; gap: var(--s2); align-items: flex-start; justify-content: space-between; }
+.input-card h3 { margin: 0; font-size: var(--t-md, 16px); }
+.input-card .via { font-size: 12px; color: var(--ink-2); }
+.input-card .fresh { font-size: 13px; }
+.input-card .feeds { font-size: 12px; color: var(--ink-2); margin-top: auto; padding-top: var(--s2); border-top: 1px dashed var(--line); }
+.input-card.missing { border-style: dashed; }
+.flow { display: grid; gap: var(--s2); grid-template-columns: 1fr; padding: 0; margin: 0; }
+@media (min-width: 760px) { .flow { grid-template-columns: repeat(4, 1fr); } }
+.flow li { list-style: none; padding: var(--s3); border-radius: var(--r-md); background: var(--surface-2); font-size: 13px; }
+.flow li b { display: block; font-size: 14px; margin-bottom: 2px; }
+.note-box textarea { min-height: 96px; }

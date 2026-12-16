@@ -5,7 +5,11 @@ Two models, both backtested on the cafe's own history:
 * baseline: average of the same weekday over the last 4 weeks (what a good
   kitchen manager does in their head)
 * model: gradient boosting (Poisson loss) on recent levels, weekday,
-  office headcount, holidays, fasting periods, temperature and rain
+  office headcount, holidays, the week before a major festival, fasting
+  periods, temperature, rain and air quality (AQI)
+
+Local events (matches, bandhs, dry days, offers) are applied on top as a
+multiplier learned per kind of event (engine/events.py).
 
 The engine uses whichever had the lower error over the last 4 weeks, and gives
 a low-high range from the errors it actually made in that backtest.
@@ -23,9 +27,11 @@ from sqlalchemy.orm import Session
 
 from ..models import Dish, Forecast
 from ..util import get_setting, set_setting
+from ..reference import MAJOR_FESTIVALS, PRE_FESTIVAL_DAYS, SEASONAL_AQI
 from . import data
+from . import events as event_engine
 
-FEATURES = ["key_code", "dow", "headcount_pct", "is_holiday", "is_fasting", "tmax", "rain_mm",
+FEATURES = ["key_code", "dow", "headcount_pct", "is_holiday", "pre_festival", "is_fasting", "tmax", "rain_mm", "aqi",
             "sw_mean4", "lag7", "roll7", "roll28", "month"]
 MIN_HISTORY_DAYS = 28
 SOLD_OUT_UPLIFT = 1.05  # when everything cooked was sold, true demand was at least that
@@ -71,7 +77,18 @@ def build_panel(db: Session, end: date, horizon_end: date | None = None) -> Pane
     wx = data.weather(db)
     wx = wx.set_index("date") if not wx.empty else pd.DataFrame()
     # days with no calendar row: treat as open if there were sales
-    return Panel(keys, dates, y, cooked, cal, wx, start)
+    panel = Panel(keys, dates, y, cooked, cal, wx, start)
+    panel.festivals = sorted(d for d, name in (cal.holiday_name.items() if not cal.empty else [])
+                             if any(f in str(name).lower() for f in MAJOR_FESTIVALS))
+    return panel
+
+
+def _pre_festival(panel: Panel, d: date) -> int:
+    """1 in the week before a major festival (not on the day itself)."""
+    for f in getattr(panel, "festivals", []):
+        if 0 < (f - d).days <= PRE_FESTIVAL_DAYS:
+            return 1
+    return 0
 
 
 def _cal(panel: Panel, d: date):
@@ -82,13 +99,16 @@ def _cal(panel: Panel, d: date):
 
 
 def _wx(panel: Panel, d: date):
-    if d in panel.wx.index:
-        w = panel.wx.loc[d]
-        return float(w.tmax), float(w.rain_mm)
+    """(max temperature, rain mm, US AQI) with monthly normals where a value is missing."""
     from ..reference import SEASONAL_WEATHER
 
+    if d in panel.wx.index:
+        w = panel.wx.loc[d]
+        aqi = w.get("aqi") if hasattr(w, "get") else None
+        aqi = float(aqi) if aqi is not None and not pd.isna(aqi) else float(SEASONAL_AQI[d.month])
+        return float(w.tmax), float(w.rain_mm), aqi
     tmax, _tmin, p, mm = SEASONAL_WEATHER[d.month]
-    return float(tmax), p * mm
+    return float(tmax), p * mm, float(SEASONAL_AQI[d.month])
 
 
 def _nanmean(a):
@@ -113,9 +133,9 @@ def feature_row(panel: Panel, k: int, target: date, run: date) -> dict | None:
     if np.isnan(sw):
         return None
     is_open, hc, hol, fast, hol_name, fast_name = _cal(panel, target)
-    tmax, rain = _wx(panel, target)
-    return dict(key_code=k, dow=target.weekday(), headcount_pct=hc, is_holiday=int(hol), is_fasting=int(fast),
-                tmax=tmax, rain_mm=rain, sw_mean4=sw, lag7=lag7 if not np.isnan(lag7) else sw,
+    tmax, rain, aqi = _wx(panel, target)
+    return dict(key_code=k, dow=target.weekday(), headcount_pct=hc, is_holiday=int(hol), pre_festival=_pre_festival(panel, target),
+                is_fasting=int(fast), tmax=tmax, rain_mm=rain, aqi=aqi, sw_mean4=sw, lag7=lag7 if not np.isnan(lag7) else sw,
                 roll7=roll7 if not np.isnan(roll7) else sw, roll28=roll28 if not np.isnan(roll28) else sw,
                 month=target.month, _open=is_open, _holiday_name=hol_name, _fasting_name=fast_name)
 
@@ -216,6 +236,10 @@ def explain(f: dict, pred: float, panel: Panel, k: int, target: date, dish_name:
         reasons.append(f"Office headcount {f['headcount_pct']:.0f}% (usually {np.mean(past_hc):.0f}%)")
     if f["is_fasting"]:
         reasons.append(f"Fasting period: {f['_fasting_name']}")
+    if f.get("pre_festival"):
+        reasons.append("Week before a major festival")
+    if f.get("aqi", 0) >= 300:
+        reasons.append(f"Very poor air expected (AQI {f['aqi']:.0f})")
     if f["rain_mm"] >= 5:
         reasons.append(f"Rain expected ({f['rain_mm']:.0f} mm)")
     if f["tmax"] <= 18 and "chai" in dish_name.lower():
@@ -242,6 +266,9 @@ def run_forecast(db: Session, run_date: date, days: int = 7, store: bool = True)
     bt_store = {k: v for k, v in bt.items() if k != "quantiles"}
     set_setting(db, "last_backtest", json.dumps(bt_store, default=str))
     names = data.dishes(db)
+    effects = event_engine.learn(db, panel, run_date)
+    set_setting(db, "last_event_effects", json.dumps(effects))
+    day_events = event_engine.events_by_date(db, run_date + timedelta(days=1), horizon_end)
     out = []
     for k, (dish_id, slot) in enumerate(panel.keys):
         dish = names.get(dish_id)
@@ -264,7 +291,9 @@ def run_forecast(db: Session, run_date: date, days: int = 7, store: bool = True)
                 widen = 1 + 0.04 * (h - 1)
                 lo = pred * max(0.0, 1 - (1 - q[0]) * widen)
                 hi = pred * (1 + (q[1] - 1) * widen)
-                reasons = explain(f, pred, panel, k, target, dish.name)
+                mult, ev_reasons = event_engine.adjustment(day_events.get(target, []), slot, effects)
+                pred, lo, hi = pred * mult, lo * mult, hi * mult
+                reasons = explain(f, pred, panel, k, target, dish.name) + ev_reasons
             rec = dict(run_date=run_date, target_date=target, slot=slot, dish_id=dish_id, predicted=round(pred, 1),
                        low=round(min(lo, pred), 1), high=round(max(hi, pred), 1), baseline=round(f["sw_mean4"], 1),
                        model="gbm-poisson" if model is not None else "same-weekday", reasons=reasons)
@@ -285,6 +314,8 @@ def backfill(db: Session, end: date, days: int = 28) -> int:
     n = 0
     start = end - timedelta(days=days - 1)
     names = data.dishes(db)
+    effects = event_engine.learn(db, panel, start - timedelta(days=1))  # no peeking at the days being backfilled
+    day_events = event_engine.events_by_date(db, start, end)
     model, trained_until = None, None
     d = start
     while d <= end:
@@ -298,11 +329,13 @@ def backfill(db: Session, end: date, days: int = 28) -> int:
             if f is None or not f["_open"]:
                 continue
             pred = float(model.predict(np.array([[f[c] for c in FEATURES]], dtype=float))[0]) if model else f["sw_mean4"]
+            mult, ev_reasons = event_engine.adjustment(day_events.get(d, []), slot, effects)
+            pred *= mult
             dish = names[dish_id]
             db.add(Forecast(run_date=run, target_date=d, slot=slot, dish_id=dish_id, predicted=round(max(0, pred), 1),
                             low=round(pred * 0.85, 1), high=round(pred * 1.15, 1), baseline=round(f["sw_mean4"], 1),
                             model="gbm-poisson" if model else "same-weekday",
-                            reasons=explain(f, pred, panel, k, d, dish.name)))
+                            reasons=explain(f, pred, panel, k, d, dish.name) + ev_reasons))
             n += 1
         d += timedelta(days=1)
     db.commit()
